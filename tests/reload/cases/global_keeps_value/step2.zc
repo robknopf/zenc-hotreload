@@ -1,0 +1,8 @@
+// A global keeps its value across a reload.
+import "std/io.zc"
+let count: int = 0;
+@link_name("reload_step")
+fn reload_step(_state: void*) {
+    count = count + 1;
+    println(f"count {count}");
+}
