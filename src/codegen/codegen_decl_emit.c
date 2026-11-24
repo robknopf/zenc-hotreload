@@ -18,7 +18,7 @@
 // compiler infers). Such a global is defined when the host compiles the module with
 // ZC_RELOAD_OWN_GLOBALS, and declared extern otherwise: the host then points it at the storage
 // of the version that defined it, so its value outlives the code.
-static Type *reload_global_c_type(ParserContext *ctx, ASTNode *node)
+Type *reload_global_c_type(ParserContext *ctx, ASTNode *node)
 {
     if (!ctx->config->reload_mode || ctx->config->use_cpp || node->kind != NODE_VAR_DECL ||
         node->var_decl.is_thread_local || !node->var_decl.name)

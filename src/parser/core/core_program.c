@@ -25,6 +25,7 @@ static void apply_global_attributes(ASTNode *decls, int is_static,
         {
             d->var_decl.is_static = is_static;
             d->var_decl.is_thread_local = attrs->is_thread_local;
+            d->var_decl.reset_on_reload = attrs->is_reset_on_reload;
             d->cfg_condition = attrs->cfg_condition;
         }
         d = d->next;
@@ -624,6 +625,8 @@ static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
             s->func.noinline = attrs.is_noinline;
             s->func.constructor = attrs.is_constructor;
             s->func.destructor = attrs.is_destructor;
+            s->func.before_reload = attrs.is_before_reload;
+            s->func.after_reload = attrs.is_after_reload;
             s->func.unused = attrs.is_unused;
             s->func.weak = attrs.is_weak;
             s->func.is_export = attrs.is_export;

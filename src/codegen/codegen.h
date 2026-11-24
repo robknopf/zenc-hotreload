@@ -331,6 +331,9 @@ char *lambda_c_name(ParserContext *ctx, ASTNode *lambda);
  *        its place among the tests of that file (name_lambdas).
  */
 char *test_c_name(ParserContext *ctx, ASTNode *test);
+/** @brief --reload: the type of a global whose storage a reload host keeps, or NULL. */
+Type *reload_global_c_type(ParserContext *ctx, ASTNode *node);
+/** @brief reload_global_c_type in C (`int32_t`), or NULL. */
 char *reload_global_type(ParserContext *ctx, ASTNode *node);
 void emit_lambda_defs(ParserContext *ctx);
 void emit_protos(ParserContext *ctx, ASTNode *node, VisitedModules **visited);
