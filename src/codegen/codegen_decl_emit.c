@@ -13,6 +13,33 @@
 #include "../platform/misra.h"
 #include "codegen_internal.h"
 
+// --reload: the type of a global whose storage a reload host keeps, or NULL for one the module
+// keeps itself (a constant, a thread-local, or one whose type C cannot spell, which only the C
+// compiler infers). Such a global is defined when the host compiles the module with
+// ZC_RELOAD_OWN_GLOBALS, and declared extern otherwise: the host then points it at the storage
+// of the version that defined it, so its value outlives the code.
+static Type *reload_global_c_type(ParserContext *ctx, ASTNode *node)
+{
+    if (!ctx->config->reload_mode || ctx->config->use_cpp || node->kind != NODE_VAR_DECL ||
+        node->var_decl.is_thread_local || !node->var_decl.name)
+    {
+        return NULL;
+    }
+    if (has_c_spelling(node->type_info))
+    {
+        return node->type_info;
+    }
+    ASTNode *init = node->var_decl.init_expr;
+    return init && has_c_spelling(init->type_info) ? init->type_info : NULL;
+}
+
+// --reload: reload_global_c_type in C (`int32_t`), for the manifest; NULL as there.
+char *reload_global_type(ParserContext *ctx, ASTNode *node)
+{
+    Type *t = reload_global_c_type(ctx, node);
+    return t ? c_type_spelling(ctx, t) : NULL;
+}
+
 // Writes the global `let` or `def` `node`: its definition, or, with `as_extern`, the `extern`
 // declaration the header of a split C gives the other units.
 static void emit_global(ParserContext *ctx, ASTNode *node, int as_extern)
@@ -21,12 +48,18 @@ static void emit_global(ParserContext *ctx, ASTNode *node, int as_extern)
     {
         EMIT(ctx, "#if %s\n", node->cfg_condition);
     }
-    // `static` replaces ZC_GLOBAL, which is already `static` with ZC_STATIC_PLUGIN.
+    Type *host_kept = as_extern ? NULL : reload_global_c_type(ctx, node);
+    if (host_kept)
+    {
+        EMIT(ctx, "#ifdef ZC_RELOAD_OWN_GLOBALS\n");
+    }
+    // `static` replaces ZC_GLOBAL, which is already `static` with ZC_STATIC_PLUGIN. A global a
+    // reload host keeps is never `static`: the host finds it by its name.
     if (as_extern)
     {
         EMIT(ctx, "extern ");
     }
-    else if (node->var_decl.is_static && !cg_is_split(ctx))
+    else if (node->var_decl.is_static && !cg_is_split(ctx) && !host_kept)
     {
         EMIT(ctx, "static ");
     }
@@ -145,6 +178,12 @@ static void emit_global(ParserContext *ctx, ASTNode *node, int as_extern)
         EMIT(ctx, " = %s", zero ? zero : (ctx->config->use_cpp ? "{}" : "{0}"));
     }
     EMIT(ctx, ";\n");
+    if (host_kept)
+    {
+        EMIT(ctx, "#else\nextern ");
+        emit_var_decl_type(ctx, host_kept, variable_c_name(node));
+        EMIT(ctx, ";\n#endif\n");
+    }
     // A global with Drop has a drop flag: assigning to it drops the old value.
     if (node->kind == NODE_VAR_DECL)
     {

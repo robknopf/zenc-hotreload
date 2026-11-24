@@ -331,6 +331,7 @@ char *lambda_c_name(ParserContext *ctx, ASTNode *lambda);
  *        its place among the tests of that file (name_lambdas).
  */
 char *test_c_name(ParserContext *ctx, ASTNode *test);
+char *reload_global_type(ParserContext *ctx, ASTNode *node);
 void emit_lambda_defs(ParserContext *ctx);
 void emit_protos(ParserContext *ctx, ASTNode *node, VisitedModules **visited);
 void emit_impl_vtables(ParserContext *ctx);
