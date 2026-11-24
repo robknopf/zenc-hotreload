@@ -510,21 +510,47 @@ void emit_impl_vtables(ParserContext *ctx)
                 EMIT(ctx, "extern %s_VTable %s;\n", trait, mangle_vtable_symbol(strct, trait));
                 cg_use_unit(ctx, declaration_unit(ctx, node));
             }
-            EMIT(ctx, "%s_VTable %s = {", trait, mangle_vtable_symbol(strct, trait));
-
-            ASTNode *m = node->impl_trait.methods;
-            while (m)
+            // --reload: the vtable's storage is the host's, like a global's
+            // (reload_global_type), and a constant copy holds this version's functions, which
+            // the host copies into it on every reload. A trait object made by any version
+            // then calls the newest code.
+            char *vtable = mangle_vtable_symbol(strct, trait);
+            int host_kept = ctx->config->reload_mode && !ctx->config->use_cpp;
+            if (host_kept)
             {
-                const char *method = m->func.is_method ? m->func.name : NULL;
-                EMIT(ctx, ".%s = (__typeof__(((%s_VTable*)0)->%s))%s", method, trait, method,
-                     function_c_name(m));
-                if (m->next)
-                {
-                    EMIT(ctx, ", ");
-                }
-                m = m->next;
+                EMIT(ctx, "#ifdef ZC_RELOAD_OWN_GLOBALS\n");
             }
-            EMIT(ctx, "};\n");
+            for (int copy = 0; copy < (host_kept ? 2 : 1); copy++)
+            {
+                if (copy == 1)
+                {
+                    EMIT(ctx, "#else\nextern %s_VTable %s;\n#endif\n", trait, vtable);
+                    EMIT(ctx, "static const %s_VTable _zc_mf_init_%s = {", trait, vtable);
+                    ctx->cg.reload_vtables =
+                        xrealloc(ctx->cg.reload_vtables,
+                                 sizeof(char *) * (size_t)(ctx->cg.reload_vtable_count + 2));
+                    ctx->cg.reload_vtables[ctx->cg.reload_vtable_count++] = xstrdup(trait);
+                    ctx->cg.reload_vtables[ctx->cg.reload_vtable_count++] = xstrdup(vtable);
+                }
+                else
+                {
+                    EMIT(ctx, "%s_VTable %s = {", trait, vtable);
+                }
+
+                ASTNode *m = node->impl_trait.methods;
+                while (m)
+                {
+                    const char *method = m->func.is_method ? m->func.name : NULL;
+                    EMIT(ctx, ".%s = (__typeof__(((%s_VTable*)0)->%s))%s", method, trait, method,
+                         function_c_name(m));
+                    if (m->next)
+                    {
+                        EMIT(ctx, ", ");
+                    }
+                    m = m->next;
+                }
+                EMIT(ctx, "};\n");
+            }
             cg_use_header(ctx);
         }
         ref = ref->next;

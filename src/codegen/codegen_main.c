@@ -748,7 +748,7 @@ static int reload_hook(ASTNode *f, int kind)
 
 static void emit_reload_call(ParserContext *ctx, ASTNode *f)
 {
-    const char *name = f->link_name ? f->link_name : f->func.name;
+    const char *name = func_c_name(ctx, f, NULL);
     if (f->cfg_condition)
     {
         EMIT(ctx, "#if %s\n", f->cfg_condition);
@@ -891,7 +891,7 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
               "typedef struct { const char *name; const char *type; unsigned size; void *addr; "
               "const char *init; const void *init_value; unsigned flags; } ZcMfGlobal;\n"
               "typedef struct { const char *name; const char *ret; unsigned nparams; "
-              "const char *const *params; } ZcMfFunc;\n"
+              "const char *const *params; void *addr; } ZcMfFunc;\n"
               "typedef struct { unsigned format; const char *zc_version; unsigned ntypes; "
               "const ZcMfType *types; unsigned nglobals; const ZcMfGlobal *globals; "
               "unsigned nfuncs; const ZcMfFunc *funcs; } ZcManifest;\n#endif\n");
@@ -1150,6 +1150,15 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
         }
         zfree(type);
     }
+    // The vtables (emit_impl_vtables), as globals refreshed on every reload (flag 2).
+    for (int i = 0; i + 1 < ctx->cg.reload_vtable_count; i += 2)
+    {
+        const char *trait = ctx->cg.reload_vtables[i], *vtable = ctx->cg.reload_vtables[i + 1];
+        EMIT(ctx,
+             "    {\"%s\", \"%s_VTable\", sizeof(%s), (void *)&%s, \"(vtable)\", "
+             "&_zc_mf_init_%s, 2},\n",
+             vtable, trait, vtable, vtable, vtable);
+    }
     EMIT(ctx, "    {0}\n};\n");
 
     // The functions the module defines, with their C return and parameter types: what a
@@ -1195,18 +1204,19 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
             EMIT(ctx, "#if %s\n", f->cfg_condition);
         }
         EMIT(ctx, "    {");
-        emit_manifest_string(ctx, f->link_name ? f->link_name : f->func.name);
+        emit_manifest_string(ctx, func_c_name(ctx, f, NULL));
         EMIT(ctx, ", ");
         char *ret = f->func.ret_type_info ? type_to_c_string(f->func.ret_type_info, 0) : NULL;
         emit_manifest_string(ctx, ret ? ret : "void");
         zfree(ret);
+        const char *fname = func_c_name(ctx, f, NULL);
         if (has_params)
         {
-            EMIT(ctx, ", %d, _zc_mf_p%d},\n", f->func.count, nfunc++);
+            EMIT(ctx, ", %d, _zc_mf_p%d, (void *)%s},\n", f->func.count, nfunc++, fname);
         }
         else
         {
-            EMIT(ctx, ", 0, 0},\n");
+            EMIT(ctx, ", 0, 0, (void *)%s},\n", fname);
         }
         if (f->cfg_condition)
         {
@@ -1215,7 +1225,7 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
     }
     EMIT(ctx, "    {0}\n};\n");
 
-    EMIT(ctx, "static const ZcManifest _zc_mf = {4, ");
+    EMIT(ctx, "static const ZcManifest _zc_mf = {5, ");
     emit_manifest_string(ctx, ZEN_VERSION);
     EMIT(ctx, ", sizeof(_zc_mf_types) / sizeof(_zc_mf_types[0]) - 1, _zc_mf_types,\n"
               "    sizeof(_zc_mf_globals) / sizeof(_zc_mf_globals[0]) - 1, _zc_mf_globals,\n"
