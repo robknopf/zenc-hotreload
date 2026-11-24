@@ -110,6 +110,8 @@ void print_usage(void)
     print_help_item(COLOR_CYAN "--freestanding" COLOR_RESET,
                     "Freestanding mode (no standard library)");
     print_help_item(COLOR_CYAN "--misra" COLOR_RESET, "Generate strictly MISRA C compliant code");
+    print_help_item(COLOR_CYAN "--reload" COLOR_RESET,
+                    "A module for a reload host (std/reload.zc); implies --cc tcc");
     print_help_item(COLOR_CYAN "--cpp, --cuda" COLOR_RESET, "C++ or CUDA compatibility modes");
     print_help_item(COLOR_CYAN "--prune-unused" COLOR_RESET,
                     "Leave out of the C the functions nothing calls");

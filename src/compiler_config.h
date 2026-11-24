@@ -63,6 +63,9 @@ typedef struct CompilerConfig
     /// again only the units whose text changed (driver_incremental.c).
     int incremental;
     int misra_mode;
+    /// 1 = the C is a module for a reload host (--reload): constructors and destructors run
+    /// only when the host calls _zc_module_init and _zc_module_fini.
+    int reload_mode;
     int misra_output; ///< 1 = prefer MISRA-conforming generated C.
     uint64_t diag_mask;
 
