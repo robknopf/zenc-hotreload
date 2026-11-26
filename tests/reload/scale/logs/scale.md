@@ -1,4 +1,36 @@
-# Reload scale, 2026-11-25 21:32
+# Reload scale, 2026-11-25 21:41
+
+With std/reload.zc finding globals through a hash and polling through inotify. The
+same run before those fixes is below, then where the time went.
+
+zc v0.4.4-746-g337a5e53-dirty; 32 CPUs; load average 0.08 at the start; median of 5 edits each, after one warm-up.
+
+| | 100 modules | 1000 modules | 3000 modules |
+|---|---|---|---|
+| lines of Zen C | 7,381 | 73,987 | 222,005 |
+| generated C (reload) | 1,083 KB | 10,994 KB | 33,412 KB |
+| **edit to game.zc: save → new code running** | **60 ms** | **703 ms** | **3920 ms** |
+|   (range) | 59 ms–67 ms | 695 ms–735 ms | 3851 ms–4196 ms |
+|   zc transpile --reload | 47 ms | 574 ms | 3522 ms |
+|   tcc compile + relocate | 11 ms | 108 ms | 337 ms |
+|   reload (checks, state move) | 0.6 ms | 6.6 ms | 22 ms |
+|   warm-up edit | 65 ms | 706 ms | 3914 ms |
+| **edit to c(N-1).zc: save → new code running** | **64 ms** | **689 ms** | **3950 ms** |
+|   (range) | 62 ms–67 ms | 683 ms–718 ms | 3918 ms–4034 ms |
+|   zc transpile --reload | 50 ms | 562 ms | 3550 ms |
+|   tcc compile + relocate | 11 ms | 105 ms | 338 ms |
+|   reload (checks, state move) | 0.6 ms | 6.5 ms | 22 ms |
+|   warm-up edit | 65 ms | 727 ms | 3858 ms |
+| poll() with nothing changed | 6 µs | 7 µs | 7 µs |
+| cold: host start to first frame | 58 ms | 674 ms | 3970 ms |
+| cold: zc transpile --reload | 38 ms | 581 ms | 3482 ms |
+| cold: zc transpile (release) | 32 ms | 536 ms | 3386 ms |
+| cold: tcc -c | 12 ms | 100 ms | 321 ms |
+| cold: gcc -O0 -c | 282 ms | 2625 ms | 8113 ms |
+| cold: gcc -O2 -c | 824 ms | 8310 ms | 25163 ms |
+| load average after | 0.22 | 0.41 | 0.96 |
+
+## Before the fixes to std/reload.zc (2026-11-25 21:32)
 
 zc v0.4.4-745-gf03cfcbe; 32 CPUs; load average 0.35 at the start; median of 5 edits each, after one warm-up.
 
@@ -27,7 +59,7 @@ zc v0.4.4-745-gf03cfcbe; 32 CPUs; load average 0.35 at the start; median of 5 ed
 | cold: gcc -O2 -c | 823 ms | 8660 ms | 25764 ms |
 | load average after | 0.41 | 0.57 | 1.17 |
 
-## Where the time goes (profiled at 3000 modules)
+## Where the time went (profiled at 3000 modules)
 
 From 1,000 to 3,000 modules (3×), zc takes 6.3×, tcc as the Reloader reports it 5.2–5.5×,
 and the reload's own work 8.5–9×. From 100 to 1,000 (10×), zc takes 10.3×. So the
@@ -49,8 +81,15 @@ superlinear part shows above about 1,000 modules.
 - **poll() (1.7 ms a frame at 3000 files).** `zr_newest` stats every `.zc` file under the
   module's directory on every call. That's linear, but it's paid every frame.
 
-Fixes in our code (std/reload.zc), not made yet: a hash of globals by name, which takes
+Fixes in our code (std/reload.zc), since made (see "After the fixes"): a hash of globals by name, which takes
 reload and the extra tcc time to a few ms, and a poll that uses inotify or checks less
 often. zc's lookups are upstream's code; hashing them is probably what takes zc back to
 linear, about 1.5 s at 3000 modules judging by the 100- and 1000-module points. Below
 that, per-file transpile and a cache of tcc objects would be needed.
+
+## After the fixes
+
+At 3000 modules, the reload's own work went from 443 to 22 ms, "tcc" from 771 to 337 ms
+(now tcc alone, matching a cold `tcc -c`), an idle poll() from 1.7 ms to 7 µs, and save →
+running from 5.7 to 3.9 s. At 1000, save → running went from 0.86 to 0.70 s. What's left
+is zc: 3.5 s of the 3.9.
