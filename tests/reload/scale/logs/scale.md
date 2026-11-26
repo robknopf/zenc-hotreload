@@ -37,8 +37,7 @@ Save → new code running, an edit to game.zc (median of 5):
 |---|---|---|---|
 | first run (zc at -O0, reload's linear globals search, stat-every-file poll) | 69 ms | 857 ms | 5691 ms |
 | std/reload.zc: globals hashed, inotify poll | 60 ms | 703 ms | 3920 ms |
-| zc: name lookups indexed (src/utils/list_index.c) | – | – | – |
-| and zc built at -O2 (what the installed toolchain is now) | 52 ms | 415 ms | 1367 ms |
+| zc: name lookups indexed (src/utils/list_index.c), and built at -O2 (the installed toolchain now) | 52 ms | 415 ms | 1367 ms |
 
 (zc's index alone, at -O0: zc transpile 3.4 → 1.16 s at 3000 modules, 0.57 → 0.35 s at
 1000; it wasn't run through the whole benchmark.) From 1000 to 3000 modules everything now
