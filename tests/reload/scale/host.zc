@@ -1,0 +1,65 @@
+// The reload scale test's host (see README.md).
+//
+// Usage: host ZC MODULE_DIR C_FILE
+//
+// Builds MODULE_DIR/game.zc with a Reloader and calls its game_frame() every frame (about
+// 1 ms apart), polling for changes before each. Prints, on stdout:
+//   value MS V   when game_frame() first returns V, at MS (CLOCK_MONOTONIC, in ms)
+//   poll US      every 200 frames: the mean time of a poll() that found nothing changed
+// The Reloader's own lines (zc, tcc and reload times) go to stderr.
+
+import "std/reload.zc"
+
+include <stdio.h>
+include <time.h>
+include <unistd.h>
+
+fn now_ms() -> f64 {
+    let ts: struct timespec;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (f64)ts.tv_sec * 1000.0 + (f64)ts.tv_nsec / 1000000.0;
+}
+
+fn main(argc: int, argv: char**) -> int {
+    if argc < 4 {
+        fprintf(stderr, "usage: host ZC MODULE_DIR C_FILE\n");
+        return 2;
+    }
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    let source: char[4096];
+    snprintf(source, 4096, "%s/game.zc", argv[2]);
+    let code = Reloader::new(source, argv[3]);
+    code.set_zc(argv[1]);
+
+    let t0 = now_ms();
+    if !code.build() { return 1; }
+    let frame: fn*() -> int = code.symbol("game_frame");
+    printf("first_build %.1f\n", now_ms() - t0);
+
+    let last = -1;
+    let idle_us: f64 = 0.0;
+    let idle_n = 0;
+    while true {
+        let p0 = now_ms();
+        let changed = code.poll();
+        let p1 = now_ms();
+        if changed {
+            frame = code.symbol("game_frame");
+        } else {
+            idle_us = idle_us + (p1 - p0) * 1000.0;
+            idle_n = idle_n + 1;
+            if idle_n == 200 {
+                printf("poll %.1f\n", idle_us / 200.0);
+                idle_us = 0.0;
+                idle_n = 0;
+            }
+        }
+        let v = frame();
+        if v != last {
+            printf("value %.3f %d\n", now_ms(), v);
+            last = v;
+        }
+        usleep(1000);
+    }
+    return 0;
+}
