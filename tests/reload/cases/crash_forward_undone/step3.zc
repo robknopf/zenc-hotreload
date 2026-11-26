@@ -1,0 +1,20 @@
+// A crash in a function an old callback was forwarded to: going back undoes the forwarding,
+// so the callback (kept in the heap since version 1) runs version 1's function again.
+import "std/io.zc"
+struct Holder { cb: fn*(int) -> int; }
+struct State { kept: void*; }
+fn greet(x: int) -> int {
+    println("greet version 3");
+    return x * 3;
+}
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.kept == NULL {
+        let b = (Holder*)malloc(sizeof(Holder));
+        b.cb = greet;
+        state.kept = (void*)b;
+    }
+    let b = (Holder*)state.kept;
+    let r = b.cb(10);
+    println(f"returned {r}");
+}
