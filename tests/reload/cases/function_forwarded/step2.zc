@@ -1,0 +1,21 @@
+// A function pointer the reload can't see (here in the heap, behind a void*, as a library
+// would keep a callback) runs the newest version's function of the same name: the old
+// function jumps there. Once its signature changes, it stays with the last one that matched.
+import "std/io.zc"
+struct Holder { cb: fn*(int) -> int; }
+struct State { kept: void*; }
+fn greet(x: int) -> int {
+    println(f"greet version 2: {x}");
+    return x + 2;
+}
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.kept == NULL {
+        let b = (Holder*)malloc(sizeof(Holder));
+        b.cb = greet;
+        state.kept = (void*)b;
+    }
+    let b = (Holder*)state.kept;
+    let r = b.cb(10);
+    println(f"returned {r}");
+}

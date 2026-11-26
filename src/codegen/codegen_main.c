@@ -1218,14 +1218,47 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
     EMIT(ctx, "    {0}\n};\n");
 
     // The functions the module defines, with their C return and parameter types: what a
-    // host that looks one up calls it with.
-    int nfunc = 0;
+    // host that looks one up calls it with, and what an old version's function is checked
+    // against before it is made to run the new one. Methods too, of impls that aren't
+    // generic (with the impl's @cfg, if it has one).
+    int fn_count = 0, fn_cap = 64;
+    ASTNode **fn_list = xmalloc((size_t)fn_cap * sizeof(ASTNode *));
+    const char **fn_outer = xmalloc((size_t)fn_cap * sizeof(char *));
     for (ASTNode *f = funcs; f; f = f->next)
     {
-        if (f->kind != NODE_FUNCTION || !f->func.body || f->func.generic_params ||
-            f->func.count <= 0 || !f->func.arg_types)
+        ASTNode *one = f->kind == NODE_FUNCTION ? f : NULL;
+        ASTNode *methods = NULL;
+        if ((f->kind == NODE_IMPL || f->kind == NODE_IMPL_TRAIT) && !impl_on_template(ctx, f))
+        {
+            methods = f->kind == NODE_IMPL ? f->impl.methods : f->impl_trait.methods;
+        }
+        for (ASTNode *m = one ? one : methods; m; m = one ? NULL : m->next)
+        {
+            if (m->kind != NODE_FUNCTION)
+            {
+                continue;
+            }
+            if (fn_count == fn_cap)
+            {
+                fn_cap *= 2;
+                fn_list = xrealloc(fn_list, (size_t)fn_cap * sizeof(ASTNode *));
+                fn_outer = xrealloc(fn_outer, (size_t)fn_cap * sizeof(char *));
+            }
+            fn_list[fn_count] = m;
+            fn_outer[fn_count++] = one ? NULL : f->cfg_condition;
+        }
+    }
+    int nfunc = 0;
+    for (int fi = 0; fi < fn_count; fi++)
+    {
+        ASTNode *f = fn_list[fi];
+        if (!f->func.body || f->func.generic_params || f->func.count <= 0 || !f->func.arg_types)
         {
             continue;
+        }
+        if (fn_outer[fi])
+        {
+            EMIT(ctx, "#if %s\n", fn_outer[fi]);
         }
         if (f->cfg_condition)
         {
@@ -1244,17 +1277,26 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
         {
             EMIT(ctx, "#endif\n");
         }
+        if (fn_outer[fi])
+        {
+            EMIT(ctx, "#endif\n");
+        }
         nfunc++;
     }
     EMIT(ctx, "static const ZcMfFunc _zc_mf_funcs[] = {\n");
     nfunc = 0;
-    for (ASTNode *f = funcs; f; f = f->next)
+    for (int fi = 0; fi < fn_count; fi++)
     {
-        if (f->kind != NODE_FUNCTION || !f->func.body || f->func.generic_params)
+        ASTNode *f = fn_list[fi];
+        if (!f->func.body || f->func.generic_params)
         {
             continue;
         }
         int has_params = f->func.count > 0 && f->func.arg_types;
+        if (fn_outer[fi])
+        {
+            EMIT(ctx, "#if %s\n", fn_outer[fi]);
+        }
         if (f->cfg_condition)
         {
             EMIT(ctx, "#if %s\n", f->cfg_condition);
@@ -1278,7 +1320,13 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
         {
             EMIT(ctx, "#endif\n");
         }
+        if (fn_outer[fi])
+        {
+            EMIT(ctx, "#endif\n");
+        }
     }
+    zfree(fn_list);
+    zfree(fn_outer);
     EMIT(ctx, "    {0}\n};\n");
 
     EMIT(ctx, "static const ZcManifest _zc_mf = {5, ");
