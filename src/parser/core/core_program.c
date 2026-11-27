@@ -12,6 +12,7 @@
 #include "utils/utils.h"
 #include "ast/primitives.h"
 #include "utils/c_headers.h"
+#include "platform/os.h"
 
 // The attributes of a top-level `let` go to every variable it declares
 // (`static let a = 1, b = 2;`), not only to the first one.
@@ -170,16 +171,28 @@ static void note_raw_external_definition(ParserContext *ctx, Token raw, const ch
     ctx->c_external_definition_line = raw.line + line;
 }
 
-// realpath of "dir/path", as libc's memory (libc_free it), or NULL.
-//
-// The joined path is made on the heap, not in a buffer of this frame's caller:
-// parse_top_level_nodes is on the stack once for every level of nested imports.
+// realpath() of a file that's there, else NULL. (Windows' realpath, _fullpath, makes a path
+// absolute whether or not the file is there.)
+static char *realpath_existing(const char *path)
+{
+    char *resolved = realpath(path, NULL);
+    if (resolved && access(resolved, F_OK) != 0)
+    {
+        libc_free(resolved);
+        resolved = NULL;
+    }
+    return resolved;
+}
+
+// realpath_existing of "dir/path", as libc's memory (libc_free it), or NULL. The joined path
+// is made on the heap, not in a buffer of this frame's caller: parse_top_level_nodes is on
+// the stack once for every level of nested imports.
 static char *realpath_joined(const char *dir, const char *path)
 {
     size_t len = strlen(dir) + strlen(path) + 2;
     char *joined = xmalloc(len);
     snprintf(joined, len, "%s/%s", dir, path);
-    char *resolved = realpath(joined, NULL);
+    char *resolved = realpath_existing(joined);
     zfree(joined);
     return resolved;
 }
