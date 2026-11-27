@@ -1,6 +1,23 @@
 # Zen C hot reload: the layout manifest (task 6 design)
 
-Status: draft 2, for review. Nothing here is built yet.
+Status: built (tasks 7, 11b, 13, 36), and grown past this design. The design below is
+draft 2 as reviewed; what zc emits now (format 5, `src/codegen/codegen_main.c`,
+`emit_reload_manifest`) differs:
+
+- **Globals and functions are in it after all.** "Left out on purpose" below was undone:
+  task 10 kept each global as its own storage rather than one struct, so the manifest
+  lists every global (`ZcMfGlobal`: name, C type, size, address, initial value as text and
+  as bytes, flags: 1 `@reset_on_reload`, 2 a vtable), and 11b and 13 needed every function
+  (`ZcMfFunc`: name, return type, parameter types, address) to find the host's state type
+  and to decide which stubs follow.
+- **Fields have `bits`** (bit-fields), and types a fifth kind, vector types (kinds: 1 struct,
+  2 union, 3 enum, 4 sum enum, 5 vector).
+- **Lambdas** are a second table, `_zc_manifest_lambdas()` (`ZcMfLambda`: C name, where
+  it goes, what it takes and captures, a hash of its C), for 21.
+- **No host manifest and no text dump**, still. Checking the host against the module
+  (task 8) isn't built.
+
+HOT_RELOAD.md's "How it works" describes the manifest as it is.
 
 The manifest is what the compiler writes about a module's types so that a reload host
 can tell what a new version changed (task 9), and from that reset or carry over state
