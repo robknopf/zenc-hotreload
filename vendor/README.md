@@ -25,9 +25,11 @@ compiled by. libtcc is static on every OS (on Windows too, where tinycc's defaul
 DLL). x86-64 Linux and Windows; elsewhere zc uses a libtcc of the system's, as before.
 
 `zc_tcc.h` is zc's (the Reloader, finding it beside `libtcc.h`, asks zc for tcc's
-directory). One change to tinycc: in `tcc.h`, built by gcc for 64-bit Windows, `setjmp`
-gives the C runtime no frame to unwind to. libtcc's errors return by longjmp, and MinGW's,
-unwinding (RtlUnwind), crashed from a libtcc linked into a program.
+directory). Two changes to tinycc. In `tcc.h`, built by gcc for 64-bit Windows, `setjmp`
+gives the C runtime no frame to unwind to: libtcc's errors return by longjmp, and MinGW's,
+unwinding (RtlUnwind), crashed from a libtcc linked into a program. And
+`win32/lib/kernel32.def` lists, at its end, kernel32's SRW locks and condition variables
+(Vista's), which std/sync.zc uses on Windows and tinycc's list predates.
 
 LGPL 2.1: zc and the programs that link libtcc (development builds that reload: release
 builds don't) are linked with it statically; whoever distributes one must let its users
@@ -35,6 +37,6 @@ relink it with another libtcc (the LGPL's section 6), as the object files and `z
 do.
 
 To update: check out the commit, copy its tracked files over (without `tests/` and
-`examples/`), make the change again, and check the file lists and `config.h` in the
+`examples/`), make the changes again, and check the file lists and `config.h` in the
 Makefile and `cmake/ZcTcc.cmake` against tinycc's Makefile, `lib/Makefile` and
 `configure`.
