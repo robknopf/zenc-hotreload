@@ -524,7 +524,7 @@ static int compile_in_context(ZenCompiler *compiler, ParserContext *ctx)
     {
         ArgList run_args;
         arg_list_init(&run_args);
-        char exe_path[1024];
+        char exe_path[1024 + 8]; // (outfile, up to exe_out's 1024, and "./" or ".exe")
         if (z_is_windows())
         {
             // The C compiler adds .exe to an output without it: run that file, so a file
