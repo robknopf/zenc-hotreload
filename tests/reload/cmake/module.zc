@@ -1,0 +1,6 @@
+// The module zc_reload_host's host loads; the host rewrites it to return ANSWER_BASE + 2.
+include "answer.h"
+
+fn answer() -> int {
+    return ANSWER_BASE + 1;
+}

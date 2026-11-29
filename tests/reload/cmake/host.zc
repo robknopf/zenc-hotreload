@@ -1,0 +1,41 @@
+// A host built by zc_reload_host: it learns from reload_paths.h where the module is and how
+// to build it, loads it, rewrites it and waits for poll() to load the edit.
+import "std/reload.zc"
+import "std/io.zc"
+
+include <stdio.h>
+include "reload_paths.h"
+
+raw {
+    static int zc_test_rewrite(const char *path)
+    {
+        FILE *f = fopen(path, "w");
+        if (!f) return 0;
+        fputs("include \"answer.h\"\n\nfn answer() -> int {\n    return ANSWER_BASE + 2;\n}\n", f);
+        fclose(f);
+        return 1;
+    }
+    static int zc_test_call(void *f) { return ((int (*)(void))f)(); }
+}
+extern fn zc_test_rewrite(path: const char*) -> int;
+extern fn zc_test_call(f: void*) -> int;
+extern fn usleep(us: u32) -> int;
+
+fn main() -> int {
+    let code = Reloader::new(ZC_RELOAD_MODULE, ZC_RELOAD_C);
+    code.set_zc(ZC_RELOAD_ZC);
+    code.set_zc_flags(ZC_RELOAD_ZC_FLAGS);
+    code.verbose(false);
+    if !code.build() { println("first version did not build"); return 1; }
+    println(f"answer {zc_test_call(code.symbol(\"answer\"))}");
+    if zc_test_rewrite(ZC_RELOAD_MODULE) == 0 { println("could not rewrite the module"); return 1; }
+    let tries = 0;
+    while !code.poll() {
+        tries = tries + 1;
+        if tries > 100 { println("the edit was not loaded"); return 1; }
+        usleep(50000);
+    }
+    println(f"answer {zc_test_call(code.symbol(\"answer\"))}");
+    code.free();
+    return 0;
+}

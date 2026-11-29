@@ -12,7 +12,8 @@ none of this in it.
 
 Everything here is checked by a test case in `tests/reload/cases/` (run by
 `make test-reload`), named in brackets after the claim. `make test-reload` also runs every
-compiler test program through the Reloader's own loader (`run_loader_tests.sh`), and
+compiler test program through the Reloader's own loader (`run_loader_tests.sh`) and builds a
+host with `cmake/ZcReload.cmake` (`run_reload_cmake_test.sh`), and
 `make test-debugger` checks gdb, and VS Code's debug adapters where they're installed, on
 reloaded code (`run_debugger_tests.sh`, `vscode_debug.py`), and
 `make test-reload-soak` runs a long session of random edits checked against a model of what
@@ -116,6 +117,32 @@ fn main() -> int {
   requests.
 - Call the module through `call(f)` or `call_with(f, arg)`, so a crash in it doesn't end
   the program. False means it crashed (or was skipped): look its functions up again.
+
+**Building with CMake.** `cmake/ZcReload.cmake`, installed with zc in `share/zenc/cmake`,
+gives a CMake project `zc_reload_host(<target> HOST <host.zc> MODULE <module.zc> [ZC <zc>]
+[ZC_FLAGS <flag>...])`: it transpiles the host, links it with zc's libtcc and exports its
+symbols, and writes `reload_paths.h` for the host to include, with where the module is and how
+zc builds it (`ZC_RELOAD_MODULE`, `ZC_RELOAD_C`, `ZC_RELOAD_ZC`, `ZC_RELOAD_ZC_FLAGS`).
+`ZC_FLAGS` are the host's and the module's alike, and their `-I` paths reach tcc too
+[`run_reload_cmake_test.sh`]. A library the module calls, linked into the host from a static
+archive, needs `--whole-archive` (the project adds it), or only what the host uses is there.
+
+```cmake
+get_filename_component(zc_bin "${ZC}" DIRECTORY)  # ZC: the zc, from find_program
+include("${zc_bin}/../share/zenc/cmake/ZcReload.cmake")
+zc_reload_host(game-dev HOST src/main-dev.zc MODULE src/app.zc ZC "${ZC}"
+               ZC_FLAGS -I "${MYLIB}/include")
+target_link_libraries(game-dev PRIVATE "LINKER:--whole-archive,${MYLIB}/lib/libmylib.a,--no-whole-archive")
+```
+
+```zc
+import "std/reload.zc"
+include "reload_paths.h"
+
+let code = Reloader::new(ZC_RELOAD_MODULE, ZC_RELOAD_C);
+code.set_zc(ZC_RELOAD_ZC);
+code.set_zc_flags(ZC_RELOAD_ZC_FLAGS);
+```
 
 `zc transpile --reload` is what the `Reloader` runs. It writes C for tcc (unless `--cc`
 says otherwise), and adds what the `Reloader` needs: a description of the module's types,

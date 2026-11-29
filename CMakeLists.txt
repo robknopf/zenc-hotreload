@@ -238,6 +238,7 @@ install(TARGETS zc ${ZC_TOOLS} DESTINATION bin)
 install(FILES std.zc DESTINATION share/zenc)
 install(DIRECTORY std DESTINATION share/zenc)
 install(FILES src/repl/docs.json DESTINATION share/zenc)
+install(FILES cmake/ZcReload.cmake DESTINATION share/zenc/cmake) # hot reload's CMake helper (HOT_RELOAD.md)
 install(FILES plugins/zprep_plugin.h DESTINATION include/zenc)
 if(ZC_USE_JIT AND ZC_OWN_TCC)
     # (zc finds it beside std.zc. The tcc program in it looks in the build directory's for

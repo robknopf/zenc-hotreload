@@ -567,6 +567,10 @@ install: $(TARGET) install-tools
 	$(INSTALL) -m 644 src/repl/docs.json $(SHAREDIR)/docs.json
 	$(INSTALL) -m 644 src/misc/zenc.json $(SHAREDIR)/zenc.json
 
+	# Install the CMake helper for hot reloading programs (HOT_RELOAD.md)
+	$(INSTALL) -d $(SHAREDIR)/cmake
+	$(INSTALL) -m 644 cmake/ZcReload.cmake $(SHAREDIR)/cmake/ZcReload.cmake
+
 	# Install plugin headers
 	$(INSTALL) -d $(INCLUDEDIR)
 	$(INSTALL) -m 644 plugins/zprep_plugin.h $(INCLUDEDIR)/zprep_plugin.h
@@ -688,6 +692,7 @@ test: $(TARGET) $(PLUGINS)
 test-reload: $(TARGET)
 	./tests/scripts/run_reload_tests.sh
 	./tests/scripts/run_loader_tests.sh
+	./tests/scripts/run_reload_cmake_test.sh
 
 # gdb on reloaded code; needs gdb and libtcc 0.9.28 (TCC_DIR=..., as for test-reload).
 test-debugger: $(TARGET)

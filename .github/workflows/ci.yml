@@ -269,6 +269,7 @@ jobs:
       run: |
         ./tests/scripts/run_reload_tests.sh ./zc
         ./tests/scripts/run_loader_tests.sh ./zc
+        ./tests/scripts/run_reload_cmake_test.sh ./zc
 
     # fork: on Windows a module's code uses msvcrt (tcc's C library there), and the Reloader
     # refuses a host built for another C runtime (UCRT). The runner's gcc: that refusal is
