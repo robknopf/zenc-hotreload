@@ -1372,7 +1372,8 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
     EMIT(ctx, "const ZcMfLambda *_zc_manifest_lambdas(void)\n{\n    return _zc_mf_lambdas;\n}\n");
 }
 
-// The program imports std/reload.zc: it is a reload host.
+// The program imports std/reload.zc (its path ends in std/reload.zc, with '/' or, on
+// Windows, '\\' between): it is a reload host.
 static int program_uses_reloader(ParserContext *ctx)
 {
     zmap_iter_FileSet it = zmap_iter_init(FileSet, &ctx->imports.imported_files);
@@ -1381,7 +1382,13 @@ static int program_uses_reloader(ParserContext *ctx)
     while (zmap_iter_next(&it, &key, &val))
     {
         size_t n = key ? strlen(key) : 0;
-        if (n >= 14 && strcmp(key + n - 14, "/std/reload.zc") == 0)
+        if (n < 14)
+        {
+            continue;
+        }
+        const char *p = key + n - 14;
+        if ((p[0] == '/' || p[0] == '\\') && strncmp(p + 1, "std", 3) == 0 &&
+            (p[4] == '/' || p[4] == '\\') && strcmp(p + 5, "reload.zc") == 0)
         {
             return 1;
         }
