@@ -156,6 +156,22 @@ else
     failed_names="$failed_names poll"
 fi
 
+# The host's own types against the module's: tests/reload/host_types_host.zc.
+mkdir -p "$WORK/host_types"
+if "$ZC" transpile -q "$ROOT/tests/reload/host_types_host.zc" -o "$WORK/host_types_host.c" \
+        > "$WORK/host_types/build.log" 2>&1 &&
+    $CC "$WORK/host_types_host.c" $TCC_DIRS $LIBS -o "$WORK/host_types_host" \
+        >> "$WORK/host_types/build.log" 2>&1 &&
+    timeout 60 "$WORK/host_types_host" "$ZC" "$WORK/host_types" > "$WORK/host_types/out" 2>&1; then
+    echo "  [PASS] host_types (a module type the host defines differently isn't loaded)"
+    passed=$((passed + 1))
+else
+    echo "  [FAIL] host_types"
+    sed 's/^/      /' "$WORK/host_types/build.log" "$WORK/host_types/out" | head -20
+    failed=$((failed + 1))
+    failed_names="$failed_names host_types"
+fi
+
 echo "----------------------------------------"
 echo "Results (reload):"
 echo "-> Passed:  $passed"

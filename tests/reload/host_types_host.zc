@@ -1,0 +1,96 @@
+// The reload tests' check of the host's own types against the module's, on std/reload.zc.
+//
+// Usage: host_types_host ZC WORK_DIR
+//
+// The host defines `Shared`, as a host that reads the module's state through its own copy of
+// the type does. A module whose `Shared` is the same loads; one whose `Shared` differs isn't
+// loaded (at the first build, and at a reload, where the version running stays), unless
+// check_host_types(false). Prints "ok" lines; on a wrong answer, prints "FAIL" and exits 1.
+
+import "std/reload.zc"
+import "std/io.zc"
+
+include <stdio.h>
+include <stdlib.h>
+include <unistd.h>
+
+raw {
+    static void put(const char *path, const char *text)
+    {
+        usleep(20000); // so each write has a newer modification time than the last
+        FILE *f = fopen(path, "w");
+        if (!f) { fprintf(stderr, "host_types_host: can't write %s\n", path); exit(2); }
+        fputs(text, f);
+        fclose(f);
+    }
+
+    // A module defining Shared with `fields` (C text of Zen C fields), and get_b().
+    static void module_src(char *out, size_t n, const char *fields)
+    {
+        snprintf(out, n,
+                 "struct Shared {\n%s}\n"
+                 "@link_name(\"get_b\")\nfn get_b(s: Shared*) -> int {\n    return s.b;\n}\n",
+                 fields);
+    }
+}
+extern fn put(path: const char*, text: const char*);
+extern fn module_src(out: char*, n: usize, fields: const char*);
+
+// The host's copy of the module's type.
+struct Shared {
+    a: int;
+    b: int;
+}
+
+fn check(what: const char*, ok: bool) {
+    if !ok {
+        println(f"FAIL {what}");
+        exit(1);
+    }
+    println(f"ok {what}");
+}
+
+fn main(argc: int, argv: char**) -> int {
+    if argc < 3 {
+        fprintf(stderr, "usage: host_types_host ZC WORK_DIR\n");
+        return 2;
+    }
+    setvbuf(stdout, NULL, _IONBF, 0);
+    let main_zc: char[4096];
+    let c_file: char[4096];
+    let src: char[1024];
+    snprintf(main_zc, 4096, "%s/main.zc", argv[2]);
+    snprintf(c_file, 4096, "%s/module.c", argv[2]);
+    let s = Shared { a: 1, b: 2 };
+
+    // The same type: loads, and the module reads the host's value as its own.
+    module_src(src, 1024, "    a: int;\n    b: int;\n");
+    put(main_zc, src);
+    let code = Reloader::new(main_zc, c_file);
+    code.set_zc(argv[1]);
+    code.verbose(false);
+    check("the same type loads", code.build());
+    let get_b: fn*(Shared*) -> int = code.symbol("get_b");
+    check("and the module reads it as the host does", get_b(&s) == 2);
+
+    // A field inserted in the module's: not loaded, and the version running stays.
+    module_src(src, 1024, "    a: int;\n    x: int;\n    b: int;\n");
+    put(main_zc, src);
+    check("a different type is not loaded", !code.build());
+    check("and counted as refused", code.refused() == 1);
+    check("the version running stays", code.version() == 1 && get_b(&s) == 2);
+    code.free();
+
+    // At the first build too: nothing loads.
+    let first = Reloader::new(main_zc, c_file);
+    first.set_zc(argv[1]);
+    first.verbose(false);
+    check("a different type is not loaded at the first build", !first.build());
+    check("so nothing is", first.version() == 0);
+
+    // Unless the host says the names only happen to be the same.
+    first.check_host_types(false);
+    check("with check_host_types(false) it loads", first.build());
+    first.free();
+    return 0;
+}

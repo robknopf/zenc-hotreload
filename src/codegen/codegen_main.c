@@ -878,7 +878,7 @@ static int manifest_kind(ASTNode *t)
 // through `const ZcManifest *_zc_manifest(void)`. std/reload.zc declares the same types: a
 // change to them is a change of `format`, in both.
 static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *globals,
-                                 ASTNode *funcs)
+                                 ASTNode *funcs, int host)
 {
     EMIT(ctx, "\n#ifndef ZC_MANIFEST_TYPES\n#define ZC_MANIFEST_TYPES\n"
               "typedef struct { const char *name; const char *type; unsigned offset; "
@@ -1088,6 +1088,17 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
     EMIT(ctx, "    {0}\n};\n");
     zfree(has_fields);
     zfree(list);
+    if (host)
+    {
+        EMIT(ctx, "static const ZcManifest _zc_host_mf = {5, ");
+        emit_manifest_string(ctx, ZEN_VERSION);
+        EMIT(ctx, ", sizeof(_zc_mf_types) / sizeof(_zc_mf_types[0]) - 1, _zc_mf_types, 0, 0, "
+                  "0, 0};\n"
+                  "void zr_host_manifest_set(const ZcManifest *m);\n"
+                  "__attribute__((constructor)) static void _zc_host_mf_init(void)\n{\n"
+                  "    zr_host_manifest_set(&_zc_host_mf);\n}\n");
+        return;
+    }
 
     // The globals whose storage the host keeps (reload_global_type), with their addresses:
     // in a version compiled with ZC_RELOAD_OWN_GLOBALS its own, otherwise the host's. Each
@@ -1359,6 +1370,23 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
     }
     EMIT(ctx, "    {0}\n};\n");
     EMIT(ctx, "const ZcMfLambda *_zc_manifest_lambdas(void)\n{\n    return _zc_mf_lambdas;\n}\n");
+}
+
+// The program imports std/reload.zc: it is a reload host.
+static int program_uses_reloader(ParserContext *ctx)
+{
+    zmap_iter_FileSet it = zmap_iter_init(FileSet, &ctx->imports.imported_files);
+    const char *key;
+    const char *val;
+    while (zmap_iter_next(&it, &key, &val))
+    {
+        size_t n = key ? strlen(key) : 0;
+        if (n >= 14 && strcmp(key + n - 14, "/std/reload.zc") == 0)
+        {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 void codegen_c_program(ParserContext *ctx, ASTNode *node)
@@ -1735,7 +1763,11 @@ void codegen_c_program(ParserContext *ctx, ASTNode *node)
         if (ctx->config->reload_mode)
         {
             emit_reload_entry_points(ctx, merged_funcs);
-            emit_reload_manifest(ctx, sorted, merged_globals, merged_funcs);
+            emit_reload_manifest(ctx, sorted, merged_globals, merged_funcs, 0);
+        }
+        else if (program_uses_reloader(ctx) && !ctx->config->use_cpp && !ctx->config->misra_mode)
+        {
+            emit_reload_manifest(ctx, sorted, NULL, NULL, 1);
         }
 
         if (ctx->config->use_cpp && !ctx->config->use_cuda && !ctx->config->use_objc)

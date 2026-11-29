@@ -321,6 +321,7 @@ raw {
         char *includes[ZR_MAX_INCLUDES];
         char *required[ZR_MAX_REQUIRED]; // types a new version must not change (require_same)
         int required_count;
+        int host_types_off; // check_host_types(false): versions aren't compared with the host
         int include_count;
         int keep_old;
         int verbose;
@@ -1977,6 +1978,14 @@ raw {
         r->includes[r->include_count++] = zr_strdup(dir);
         return 1;
     }
+
+    // The program's own types (zc describes them in every program that imports this file,
+    // and a constructor registers them here): a version that describes one of them
+    // differently isn't loaded, as the host would read or write it as the wrong layout.
+    static const ZcManifest *zr_host_mf;
+    void zr_host_manifest_set(const ZcManifest *m) { zr_host_mf = m; }
+
+    static void zr_check_host_types(void *h, int on) { ((ZrReloader *)h)->host_types_off = !on; }
 
     static int zr_require_same(void *h, const char *type)
     {
@@ -5607,6 +5616,24 @@ raw {
 
     static int zr_crashes(void *h) { return ((ZrReloader *)h)->crashes; }
 
+    // The first type the host and version `m` (a copy, sorted) both define, described
+    // differently: the host's into *host and the version's into *mod. 0 if none.
+    static int zr_host_differs(const ZcManifest *m, const ZcMfType **host, const ZcMfType **mod)
+    {
+        if (!zr_host_mf || !m) return 0;
+        for (unsigned i = 0; i < zr_host_mf->ntypes; i++)
+        {
+            const ZcMfType *a = &zr_host_mf->types[i], *b = zr_mf_find(m, a->c_name);
+            if (b && !zr_mf_same(a, b))
+            {
+                *host = a;
+                *mod = b;
+                return 1;
+            }
+        }
+        return 0;
+    }
+
     // A module's C library on Windows is msvcrt (tcc's headers there are msvcrt's). A host on
     // another C runtime (UCRT: MSVC, or a MinGW-w64 built for it, as MSYS2's UCRT64 and most
     // current ones are; MinGW's __MSVCRT_VERSION__ is 0x700 for msvcrt, 0xE00 for UCRT) would
@@ -5722,6 +5749,31 @@ raw {
             fprintf(stderr, "reload: %s did not compile%s\n", r->c_file,
                     r->current.loaded ? "; still running the previous version" : "");
             return 0;
+        }
+
+        // A version whose copy of a type the host defines too is described differently isn't
+        // loaded, at the first build too: the host would use it as its own layout.
+        if (!r->host_types_off && zr_host_mf)
+        {
+            ZcManifest *m = zr_mf_copy(zr_version_manifest(&next));
+            const ZcMfType *ht = NULL, *mt = NULL;
+            if (zr_host_differs(m, &ht, &mt))
+            {
+                fprintf(stderr,
+                        "reload: %s is defined differently in the program and in %s, so this "
+                        "version is not loaded (the program's -> the module's):\n",
+                        zr_s(mt->zc_name ? mt->zc_name : mt->c_name), r->source);
+                zr_mf_report_type(stderr, ht, mt);
+                fprintf(stderr, "reload: build the program again with the module's type, or "
+                                "keep the type to the module (the program holding a void*)%s\n",
+                        r->current.loaded ? "; still running the previous version" : "");
+                r->refused++;
+                zr_mf_free(m);
+                zr_version_delete(&next);
+                zr_store_settle(r, 0);
+                return 0;
+            }
+            zr_mf_free(m);
         }
 
         // Room to keep the version being replaced, before anything about it changes.
@@ -6047,6 +6099,7 @@ extern fn zr_set_verbose(h: void*, verbose: c_int);
 extern fn zr_set_tcc_dir(h: void*, dir: const char*);
 extern fn zr_add_include(h: void*, dir: const char*) -> c_int;
 extern fn zr_require_same(h: void*, type_name: const char*) -> c_int;
+extern fn zr_check_host_types(h: void*, on: c_int);
 extern fn zr_refused(h: void*) -> c_int;
 extern fn zr_keep_state(h: void*, state: void*, size: usize);
 extern fn zr_build(h: void*) -> c_int;
@@ -6118,6 +6171,11 @@ impl Reloader {
     fn require_same(self, type_name: const char*) -> bool {
         return zr_require_same(self.handle, type_name) != 0;
     }
+
+    /// Whether a version is compared with the program's own types (on by default): one that
+    /// defines a type the program defines too, differently, isn't loaded. Off for a program
+    /// with a type of its own that merely has the name of a module's.
+    fn check_host_types(self, on: bool) { zr_check_host_types(self.handle, on ? 1 : 0); }
 
     /// How many builds were not loaded because their state couldn't be moved (or a type
     /// given to require_same() changed). See HOT_RELOAD.md, "What a reload refuses".

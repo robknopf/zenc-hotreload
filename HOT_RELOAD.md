@@ -34,7 +34,8 @@ Each is explained, with what to do about it, in the section named.
   it scans, so a save can take up to 200 ms to be seen ("Using it").
 - **Refused, the old version keeps running:** the state holds a pointer to a type whose
   layout changed; a function the host looked up changed signature; the host's block
-  changed type or outgrew its size ("What a reload refuses").
+  changed type or outgrew its size; the module defines a type the host defines too,
+  differently ("What a reload refuses").
 - **Heap data** behind a pointer is never moved; only std's containers are
   ("Other limits").
 - **Not carried, left at zero:** a renamed field (dropped and added), a field changed to
@@ -50,8 +51,8 @@ Each is explained, with what to do about it, in the section named.
   ("Things a reload doesn't do again").
 - **Crashes** are caught only inside `call()`/`call_with()`, and what the crashed code did
   to the heap and libraries isn't undone ("A crash in the new code").
-- **Not checked:** that the host's own idea of a type matches the module's, and that the
-  names it looks up exist (`symbol()` gives NULL) ("Other limits").
+- **Not checked:** that the names the host looks up exist (`symbol()` gives NULL), and the
+  signatures the host calls them with ("Other limits").
 
 ## Using it
 
@@ -336,6 +337,7 @@ to use the edit, or undo it; the next save tries again. `refused()` counts these
 | The host's block is now a different type | `the state is now a Game (it was a GameState)` | there's no field-by-field match between two types | restart |
 | The host's block's type grew past the block | `the state (GameState) no longer fits: N bytes, and the host's block is M` | moving it would write past the end | give `keep_state` a bigger block; restart |
 | The functions the host looked up take pointers to several types, and one changed | `the state can't be moved: ... which is the state isn't known` | the host's block can't be identified | take one state type; restart |
+| The module defines a type the host defines too, and they differ [`host_types_host.zc`] | `Shared is defined differently in the program and in src/game.zc, so this version is not loaded`, and how | the host reads and writes it as its own layout | rebuild the host with the module's type, or keep the type to the module (`void*` in the host); `check_host_types(false)` if the names only happen to be the same |
 | A type the host gave `require_same()` changed [`state_type_required`] | `T changed, so this version is not loaded: ...` | the host asked for it (`require_same` is a lower-level call; the checks above make it rarely needed) | restart |
 | The module doesn't build | `src/x.zc did not build` / `did not compile`, after the errors | | fix and save |
 
@@ -414,11 +416,14 @@ for that.
   checked; the std containers above are the exception.
 - Types are matched by their C name. Two structs of the same name under different `@cfg`
   are one entry (only one is compiled).
-- Only the module's versions are compared with each other, never with the host. A host
-  that declares its own copy of a module type, to read the state, isn't told when the
-  module's changes; keep the state opaque to the host (`void*`, the module's functions), or
-  `require_same()` the type. A name the module doesn't define gives `symbol()` NULL: check
-  it after each `build()` or `poll()` that returned true.
+- The host's types are compared with the module's by C name, at every build, the first
+  too: zc describes the types of every program that imports `std/reload.zc` (as `--reload`
+  does a module's), and a version that describes one of them differently isn't loaded.
+  That covers a host that declares (or imports) its own copy of a module type to read the
+  state. Its functions aren't compared: the host never declares the module's, so a
+  function's signature is checked only against the module's earlier versions. A name the
+  module doesn't define gives `symbol()` NULL: check it after each `build()` or `poll()`
+  that returned true.
 - `poll()` watches one directory tree (the source's, or `watch(dir)`), plus the module's
   linked C files and their headers; a header the module's Zen C includes from outside that
   tree isn't watched.
@@ -562,6 +567,7 @@ pending on` lets a breakpoint wait for the module. lldb reads the same interface
 | `verbose(bool)` | print a line for each reload and what it changed (the default) |
 | `keep_state(ptr, size)` | the block the host passes to the module's functions |
 | `require_same(type)` | refuse a version that changes `type` |
+| `check_host_types(bool)` | compare each version's types with the host's of the same name (the default), or not |
 | `build()`, `poll()` | build now; build if a watched file changed. True if a new version loaded |
 | `symbol(name)` | an address in the version loaded now (for a function, its stub, which follows its name) |
 | `print_changes()`, `type_changed(type)` | what the last reload changed |
