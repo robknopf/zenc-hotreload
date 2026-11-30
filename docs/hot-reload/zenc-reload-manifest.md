@@ -32,7 +32,7 @@ cut or deferred; "Left out on purpose" below says why.
 
 `zc` doesn't know the C layout of anything. Sizes, alignment and offsets depend on the C
 compiler and target ABI, on `@packed` and `@align`, and on C types Zen C can't see
-(`wgf_vec3_t` in Asteroids). So the manifest is emitted as C: constant tables whose
+(a C library's `vec3_t`). So the manifest is emitted as C: constant tables whose
 numbers are `sizeof`, `_Alignof` and `offsetof` expressions. Whichever compiler builds
 the module fills them in, and they are right by construction.
 
@@ -63,7 +63,7 @@ now (`std/reload.zc` doesn't support MISRA either).
 ### 3. What it describes: types, and nothing else yet
 
 Every struct and enum the module defines, after generic instantiation. Not only those
-reachable from the state: Asteroids would have about 30 types, so a few KB of constant
+reachable from the state: a small game has about 30 types, so a few KB of constant
 data, and that avoids a reachability pass.
 
 ```c
@@ -157,7 +157,7 @@ manifest above already carries what it needs.
   included, into one struct the host owns. That struct is then an ordinary type in the
   manifest: its fields give each global's name, type and offset. No second mechanism.
 - **Function signatures.** Only task 8 (checking the host against the module) needs
-  them, and that check isn't designed yet. A host like Asteroids' sees the module through
+  them, and that check isn't designed yet. A game's host typically sees the module through
   `void*` and four entry points, so the check may be as small as "these names exist".
 - **A manifest for the host (`--manifest`).** Same reason: wait for task 8.
 - **Vtable names.** Task 13 decides whether trait objects follow new code. If they do,
@@ -189,5 +189,5 @@ manifest above already carries what it needs.
 1. **Same-named structs under different `@cfg`.** Only one is compiled, so the manifest
    has one entry. (You said earlier to leave this case alone.)
 2. **What "reset" means for a host.** The draft says free the state and run the module's
-   init again. Asteroids could do that today. A host might instead want to keep running
+   init again. A game could do that today. A host might instead want to keep running
    the old version until told to restart; that can be a `Reloader` option later.

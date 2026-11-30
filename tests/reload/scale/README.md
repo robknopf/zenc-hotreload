@@ -7,7 +7,7 @@ by program size"), so the numbers can be set side by side.
 
 ```bash
 python3 run.py                                   # 100, 1000 and 3000 modules, 5 edits each
-python3 run.py --sizes 100,1000 --edits 3 --zc ~/projects/github/robknopf/zenc/zc
+python3 run.py --sizes 100,1000 --edits 3 --zc ../../../zc   # this tree's zc
 ```
 
 - `gen.py` writes N modules of about 74 lines each: a struct, a generic struct with a
