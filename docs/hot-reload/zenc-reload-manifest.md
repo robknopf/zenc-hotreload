@@ -21,7 +21,7 @@ HOT_RELOAD.md's "How it works" describes the manifest as it is.
 
 The manifest is what the compiler writes about a module's types so that a reload host
 can tell what a new version changed (task 9), and from that reset or carry over state
-(task 11). See [zenc-hot-reload-tasks.md](zenc-hot-reload-tasks.md).
+(task 11). What a reload does with it today: [HOT_RELOAD.md](../../HOT_RELOAD.md).
 
 Draft 1 also described globals and functions, and a manifest for the host. Those are
 cut or deferred; "Left out on purpose" below says why.
