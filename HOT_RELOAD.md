@@ -316,7 +316,7 @@ reload: version 2 crashed (SIGSEGV, a bad memory access); back to version 1. Wha
   copied out of an old version [`crash_in_copied_code`].
 
 This is best effort: what the crashed code did to the heap, to globals and to libraries
-(libwgf's state, a half-drawn frame) isn't undone, and a crash inside a library called by
+(a library's state, a half-drawn frame) isn't undone, and a crash inside a library called by
 the module leaves that library as the crash left it. A crash outside `call()` (in the
 host, or in module code it calls directly) is a crash, as without the Reloader.
 
@@ -399,7 +399,7 @@ one faults, and in code called through `call()` that is a crash rolled back like
 
 This is about C compiled into each version, not C in general. A linked C file (`//> link:`,
 `@link`) is compiled once and kept for the session, so its statics and pointers into them
-stay valid [`module_c_library_once`]; a library the host links (libwgf, say) is never
+stay valid [`module_c_library_once`]; a library the host links (a game engine, say) is never
 reloaded at all. What is recompiled with every version, and so has a copy of its data per
 version, is a `raw` block's C and a linked C file that calls back into the module (it is
 compiled with the module [`module_c_calls_module`]). Each new version's copy also starts
@@ -500,9 +500,9 @@ pending on` lets a breakpoint wait for the module. lldb reads the same interface
 - **Keep state in globals, or in one struct the host keeps.** Both survive, and follow
   layout changes.
 - **Hold things by value, in std containers, or by index or handle, not by pointer to a
-  type you'll edit.** A `Vec<Rock>` in the state moves when `Rock` changes; libwgf's
-  actors are integer handles, so a game's state of handles moves freely; a `Rock*` stops
-  the reload when `Rock` changes.
+  type you'll edit.** A `Vec<Rock>` in the state moves when `Rock` changes; a game
+  engine whose objects are integer handles lets a game's state of handles move freely; a
+  `Rock*` stops the reload when `Rock` changes.
 - **Write the types of globals and statics** (`let speed: f32 = 3.0;`), so the host can
   keep them.
 - **Keep lambdas thin**: `fn(x: int) { on_hit(x); }` calls `on_hit` by name, which runs
