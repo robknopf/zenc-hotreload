@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Debugging reloaded code from VS Code: drives VS Code's debug adapters over the Debug
 Adapter Protocol as VS Code does (launch, breakpoints by full path, stop, stack, variables)
-on tests/reload/cases/debug_frames. Run by run_debugger_tests.sh with the host it built.
+on tests/reload/cases/debug_frames. Run by run_debugger_tests.py with the host it built.
 
     vscode_debug.py HOST ZC CASE RUN_DIR
 

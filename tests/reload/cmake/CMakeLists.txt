@@ -1,4 +1,4 @@
-# ZcReload.cmake's check (tests/scripts/run_reload_cmake_test.sh): a host built by
+# ZcReload.cmake's check (tests/scripts/run_reload_cmake_test.py): a host built by
 # zc_reload_host loads a module, edits it, and sees the edit after poll().
 cmake_minimum_required(VERSION 3.21)
 project(zc_reload_cmake_test LANGUAGES C)

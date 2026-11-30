@@ -1,4 +1,4 @@
-// The loader's test over whole programs (tests/scripts/run_loader_tests.sh): compiles a C
+// The loader's test over whole programs (tests/scripts/run_loader_tests.py): compiles a C
 // file the way std/reload.zc compiles a version (libtcc, an object file with debug
 // information, thread-locals as ordinary globals), loads it with the Reloader's own loader
 // (zl_load), runs its constructors and its main, and exits with what main returned. The

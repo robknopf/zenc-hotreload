@@ -12,10 +12,10 @@ none of this in it.
 
 Everything here is checked by a test case in `tests/reload/cases/` (run by
 `make test-reload`), named in brackets after the claim. `make test-reload` also runs every
-compiler test program through the Reloader's own loader (`run_loader_tests.sh`) and builds a
-host with `cmake/ZcReload.cmake` (`run_reload_cmake_test.sh`), and
+compiler test program through the Reloader's own loader (`run_loader_tests.py`) and builds a
+host with `cmake/ZcReload.cmake` (`run_reload_cmake_test.py`), and
 `make test-debugger` checks gdb, and VS Code's debug adapters where they're installed, on
-reloaded code (`run_debugger_tests.sh`, `vscode_debug.py`), and
+reloaded code (`run_debugger_tests.py`, `vscode_debug.py`), and
 `make test-reload-soak` runs a long session of random edits checked against a model of what
 must follow and what must stay (`tests/reload/soak.py`).
 
@@ -124,7 +124,7 @@ gives a CMake project `zc_reload_host(<target> HOST <host.zc> MODULE <module.zc>
 symbols, and writes `reload_paths.h` for the host to include, with where the module is and how
 zc builds it (`ZC_RELOAD_MODULE`, `ZC_RELOAD_C`, `ZC_RELOAD_ZC`, `ZC_RELOAD_ZC_FLAGS`).
 `ZC_FLAGS` are the host's and the module's alike, and their `-I` paths reach tcc too
-[`run_reload_cmake_test.sh`]. A library the module calls, linked into the host from a static
+[`run_reload_cmake_test.py`]. A library the module calls, linked into the host from a static
 archive, needs `--whole-archive` (the project adds it), or only what the host uses is there.
 
 ```cmake

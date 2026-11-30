@@ -682,7 +682,7 @@ test: $(TARGET) $(PLUGINS)
 	./tests/scripts/run_example_build.sh $(filter %.zc,$(only))
 	./tests/scripts/run_repl_tests.sh
 	./tests/scripts/run_cli_tests.sh
-	./tests/scripts/run_reload_tests.sh
+	python3 tests/scripts/run_reload_tests.py
 	./tests/scripts/run_diagnostic_output_tests.sh
 	./tests/scripts/run_check_clean.sh
 	$(MAKE) test-unit
@@ -690,13 +690,13 @@ test: $(TARGET) $(PLUGINS)
 
 # Hot reload of modules through libtcc (skipped without libtcc).
 test-reload: $(TARGET)
-	./tests/scripts/run_reload_tests.sh
-	./tests/scripts/run_loader_tests.sh
-	./tests/scripts/run_reload_cmake_test.sh
+	python3 tests/scripts/run_reload_tests.py
+	python3 tests/scripts/run_loader_tests.py
+	python3 tests/scripts/run_reload_cmake_test.py
 
 # gdb on reloaded code; needs gdb and libtcc 0.9.28 (TCC_DIR=..., as for test-reload).
 test-debugger: $(TARGET)
-	./tests/scripts/run_debugger_tests.sh
+	python3 tests/scripts/run_debugger_tests.py
 
 # A long session of random edits, checked against a model (SOAK_ARGS="--iterations 1000
 # --seed N" to change it; it prints the seed to repeat a failure).

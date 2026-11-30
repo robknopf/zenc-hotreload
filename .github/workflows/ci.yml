@@ -267,9 +267,9 @@ jobs:
         ZC_RELOAD_REQUIRED: 1
         CC: ${{ matrix.cc }}
       run: |
-        ./tests/scripts/run_reload_tests.sh ./zc
-        ./tests/scripts/run_loader_tests.sh ./zc
-        ./tests/scripts/run_reload_cmake_test.sh ./zc
+        python3 tests/scripts/run_reload_tests.py ./zc
+        python3 tests/scripts/run_loader_tests.py ./zc
+        python3 tests/scripts/run_reload_cmake_test.py ./zc
 
     # fork: on Windows a module's code uses msvcrt (tcc's C library there), and the Reloader
     # refuses a host built for another C runtime (UCRT). The runner's gcc: that refusal is
@@ -292,14 +292,14 @@ jobs:
         ZC_RELOAD_REQUIRED: 1
       run: |
         echo "runner's gcc: $(gcc -dumpmachine) $(gcc -dumpversion)"
-        CC=gcc ./tests/scripts/run_reload_tests.sh ./zc.exe
+        CC=gcc python tests/scripts/run_reload_tests.py ./zc.exe
         export PATH="$(cygpath -u '${{ steps.msys2.outputs.msys2-location }}')/mingw64/bin:$PATH"
         echo "MINGW64's gcc: $(command -v gcc), $(gcc -dumpmachine) $(gcc -dumpversion)"
         rm -rf tcc obj/tinycc zc.exe
         ./build.bat
         export CC=gcc
-        ./tests/scripts/run_reload_tests.sh ./zc.exe
-        ./tests/scripts/run_loader_tests.sh ./zc.exe
+        python tests/scripts/run_reload_tests.py ./zc.exe
+        python tests/scripts/run_loader_tests.py ./zc.exe
 
     - name: Upload Failed Test Artifacts
       if: failure()

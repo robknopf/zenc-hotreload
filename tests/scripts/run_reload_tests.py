@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Hot reload tests: each case in tests/reload/cases/ is a sequence of module versions
+(step1.zc, step2.zc, ...) loaded one after another by tests/reload/host.zc (on
+std/reload.zc), with the output compared to the case's `expected`.
+
+A case with an `xfail` file is known not to work yet; the file names the task that should fix
+it (see the hot reload task list). It reports XFAIL, and XPASS when it starts to pass, which
+means its xfail file can go. The host keeps every previous module loaded; a case with a
+`delete-old` file is run with it deleting them instead.
+
+A case with an `env` file runs its host with those NAME=VALUE settings.
+
+A step that does not build fails the case, even an xfail one, unless `expected` says it does
+not build.
+
+Where the Reloader doesn't load versions itself (not x86-64 Linux or Windows: libtcc loads
+them, so there are no stubs, and every old function that can't follow is reported), a case's
+`expected-memory`, if it has one, is compared instead, and a case with a `loader-only` file
+(it needs what only the Reloader's own loading does: stubs, versions released whole) is
+skipped.
+
+Usage: tests/scripts/run_reload_tests.py [ZC]   (default ./zc)
+Env:   TCC_DIR=dir   the libtcc to link the host with, an installed tree (default zc's own)
+       CC=...        the compiler for the hosts (default cc)
+       ZC_RELOAD_REQUIRED=1   a skip is a failure (CI)
+"""
+
+import difflib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from reload_common import (OWN_LOADER, REQUIRED, ROOT, WINDOWS, EXE, build, cc, compiles,
+                           host_libs, indented, results, run, zc_path, zc_tcc_dir)
+
+CASES = os.path.join(ROOT, 'tests', 'reload', 'cases')
+
+
+def main(argv):
+    zc = zc_path(argv)
+    work = tempfile.mkdtemp()
+    try:
+        return run_all(zc, work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def tcc_dirs(zc):
+    zc_tcc = zc_tcc_dir(zc)
+    if os.environ.get('TCC_DIR'):
+        d = os.environ['TCC_DIR']
+        return [f'-I{d}/include', f'-L{d}/lib'], zc_tcc
+    if zc_tcc:  # zc's own (vendor/tinycc)
+        return ['-I' + zc_tcc, '-L' + zc_tcc], zc_tcc
+    if os.path.isfile('/usr/local/lib/libtcc.a'):
+        return ['-I/usr/local/include', '-L/usr/local/lib'], zc_tcc
+    return [], zc_tcc
+
+
+def run_all(zc, work):
+    os.chdir(ROOT)
+    dirs, zc_tcc = tcc_dirs(zc)
+    flags = dirs + host_libs(rdynamic=False)
+    probe_log = os.path.join(work, 'probe.log')
+    if not compiles('#include <libtcc.h>\nint main(void) { tcc_delete(tcc_new()); return 0; }\n',
+                    flags, os.path.join(work, 'probe' + EXE), probe_log):
+        print('Reload tests skipped: libtcc is not available')
+        if REQUIRED:
+            print(f"  zc --tcc-dir: {zc_tcc or '(none)'}; compiled with: {' '.join(cc() + flags)}")
+            if zc_tcc and os.path.isdir(zc_tcc):
+                print(''.join(f'    {n}\n' for n in sorted(os.listdir(zc_tcc))[:20]), end='')
+            print(indented(probe_log, '    ', 20), end='')
+            return 1
+        return 0
+    host = os.path.join(work, 'host' + EXE)
+    host_log = os.path.join(work, 'host_build.log')
+    if not build(zc, os.path.join(ROOT, 'tests', 'reload', 'host.zc'), host, flags, host_log):
+        print('Reload tests: the host does not build')
+        print(indented(host_log, '  ', 10), end='')
+        return 1
+
+    # Windows, a host compiler for a C runtime other than msvcrt (UCRT: MSVC, MSYS2's UCRT64,
+    # most current MinGW-w64s): std/reload.zc refuses to load a module there (whose code uses
+    # msvcrt, tcc's). The one check then is that it does, and says why.
+    if WINDOWS:
+        probe = '#include <stdio.h>\n#if defined(_UCRT) || __MSVCRT_VERSION__ > 0x700\n#error\n#endif\n'
+        if run(cc() + ['-fsyntax-only', '-x', 'c', '-'], input=probe, text=True,
+               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) != 0:
+            d = os.path.join(work, 'ucrt')
+            os.makedirs(d)
+            err = os.path.join(d, 'err')
+            with open(err, 'w') as e:
+                run([host, zc, os.path.join(CASES, 'code_change') + os.sep, d], timeout=60,
+                    stdout=subprocess.DEVNULL, stderr=e)
+            with open(err, errors='replace') as e:
+                refused = 'built for a C runtime other than msvcrt' in e.read()
+            name = ' '.join(cc())
+            if refused:
+                print(f'  [PASS] refused: {name} is not for msvcrt, which modules use '
+                      '(run the cases with an msvcrt gcc)')
+                return 0
+            print(f'  [FAIL] {name} is not for msvcrt, and the Reloader did not refuse')
+            print(indented(err, '      stderr: ', 10), end='')
+            return 1
+
+    passed = failed = xfail = xpass = skipped = 0
+    failed_names = []
+    for name in sorted(os.listdir(CASES)):
+        case = os.path.join(CASES, name)
+        if not os.path.isdir(case):
+            continue
+        has = lambda f: os.path.exists(os.path.join(case, f))
+        if not OWN_LOADER and has('loader-only'):
+            skipped += 1
+            continue
+        d = os.path.join(work, name)
+        os.makedirs(d)
+        env = dict(os.environ)
+        if has('env'):  # NAME=VALUE lines for its host (ZC_RELOAD_SPACE_KB, ...)
+            with open(os.path.join(case, 'env')) as f:
+                for line in f:
+                    line = line.strip()
+                    if line and not line.startswith('#') and '=' in line:
+                        k, v = line.split('=', 1)
+                        env[k] = v
+        cmd = [host, zc, case + os.sep, d] + (['--delete-old'] if has('delete-old') else [])
+        out_path, err_path = os.path.join(d, 'out'), os.path.join(d, 'err')
+        # A crash is the expected result of some xfail cases; the host's stderr goes to err.
+        with open(out_path, 'w') as out, open(err_path, 'w') as err:
+            rc = run(cmd, timeout=60, env=env, stdout=out, stderr=err)
+        want = os.path.join(case, 'expected')
+        if not OWN_LOADER and has('expected-memory'):
+            want = os.path.join(case, 'expected-memory')
+        with open(want, errors='replace') as f:
+            want_lines = f.read().splitlines(keepends=True)
+        with open(out_path, errors='replace') as f:
+            got_lines = f.read().splitlines(keepends=True)
+        build_failed = lambda lines: sum(1 for l in lines if l.startswith('(build failed'))
+        diff = list(difflib.unified_diff(want_lines, got_lines, want, out_path))
+        if build_failed(got_lines) > build_failed(want_lines):
+            print(f'  [FAIL] {name} (a step did not build)')
+            print(indented(err_path, '      stderr: ', 10), end='')
+            failed += 1
+            failed_names.append(name)
+        elif rc == 0 and not diff:
+            if has('xfail'):
+                print(f'  [XPASS] {name} (now passes: remove its xfail file; with libtcc 0.9.28 a '
+                      'dangling pointer can also pass by luck, see std/reload.zc)')
+                xpass += 1
+            else:
+                print(f'  [PASS] {name}')
+                passed += 1
+        elif has('xfail'):
+            with open(os.path.join(case, 'xfail')) as f:
+                print(f'  [XFAIL] {name}: {f.readline().rstrip()}')
+            xfail += 1
+        else:
+            print(f'  [FAIL] {name} (host exit {rc})')
+            print(indented(''.join(diff), '      ', 20), end='')
+            print(indented(err_path, '      stderr: ', 10), end='')
+            failed += 1
+            failed_names.append(name)
+
+    # poll(): tests/reload/poll_host.zc changes files itself and checks each answer, with
+    # inotify (or the platform's own) and then by scanning.
+    d = os.path.join(work, 'poll')
+    os.makedirs(d)
+    poll_host = os.path.join(work, 'poll_host' + EXE)
+    log, out_path = os.path.join(d, 'build.log'), os.path.join(d, 'out')
+    ok = build(zc, os.path.join(ROOT, 'tests', 'reload', 'poll_host.zc'), poll_host, flags, log)
+    if ok:
+        with open(out_path, 'w') as out:
+            ok = run([poll_host, zc, d], timeout=60, stdout=out, stderr=subprocess.STDOUT) == 0
+            if ok:
+                shutil.rmtree(os.path.join(d, 'mod'), ignore_errors=True)
+                out.flush()
+                ok = run([poll_host, zc, d], timeout=60, env=dict(os.environ, ZC_RELOAD_SCAN='1'),
+                         stdout=out, stderr=subprocess.STDOUT) == 0
+    if ok:
+        print('  [PASS] poll (inotify, and scanning)')
+        passed += 1
+    else:
+        print('  [FAIL] poll')
+        text = ''.join(open(p, errors='replace').read() for p in (log, out_path) if os.path.exists(p))
+        print(indented(text, '      ', 20), end='')
+        failed += 1
+        failed_names.append('poll')
+
+    # The host's own types against the module's: tests/reload/host_types_host.zc.
+    d = os.path.join(work, 'host_types')
+    os.makedirs(d)
+    ht_host = os.path.join(work, 'host_types_host' + EXE)
+    log, out_path = os.path.join(d, 'build.log'), os.path.join(d, 'out')
+    ok = build(zc, os.path.join(ROOT, 'tests', 'reload', 'host_types_host.zc'), ht_host, flags, log)
+    if ok:
+        with open(out_path, 'w') as out:
+            ok = run([ht_host, zc, d], timeout=60, stdout=out, stderr=subprocess.STDOUT) == 0
+    if ok:
+        print("  [PASS] host_types (a module type the host defines differently isn't loaded)")
+        passed += 1
+    else:
+        print('  [FAIL] host_types')
+        text = ''.join(open(p, errors='replace').read() for p in (log, out_path) if os.path.exists(p))
+        print(indented(text, '      ', 20), end='')
+        failed += 1
+        failed_names.append('host_types')
+
+    return results('reload', [('Passed: ', passed, True), ('Failed: ', failed, True),
+                              ('Known not to work yet (XFAIL):', xfail, True),
+                              ("Skipped (they need the Reloader's own loading):", skipped, False),
+                              ('Unexpectedly passing (XPASS):', xpass, False)], failed_names)
+
+
+if __name__ == '__main__':
+    sys.stdout.reconfigure(line_buffering=True, errors='replace')
+    sys.exit(main(sys.argv))
