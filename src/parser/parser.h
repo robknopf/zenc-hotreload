@@ -109,7 +109,8 @@ void parser_context_init(ParserContext *ctx, ZenCompiler *compiler, const char *
  */
 ASTNode *parse_program(ParserContext *ctx, Lexer *l);
 
-extern Type *curr_func_ret; ///< Return type of the function whose body is being parsed.
+extern Type *curr_func_ret;     ///< Return type of the function whose body is being parsed.
+extern int parsing_lambda_body; ///< Inside a lambda's body: a return there is the lambda's.
 extern ParserContext *token_parser_ctx;
 
 #include "ast/symbols.h"
@@ -1474,6 +1475,19 @@ char *module_tag(ParserContext *ctx, const char *path);
 int check_impl(ParserContext *ctx, const char *trait_name, const char *type_name);
 Instantiation *find_instantiation(ParserContext *ctx, const char *name);
 int check_opaque_alias_compat(ParserContext *ctx, Type *a, Type *b);
+int opaque_zero_converts(Type *to, ASTNode *expr);
+/**
+ * Rejects an argument whose type cannot stand for the parameter's (or the function's return type,
+ * for a return), where the C compiler would not notice or would only report it in the generated
+ * code:
+ * - an opaque alias is a distinct type outside the file that defines it:
+ *   another alias where one is expected, or the underlying type, or an alias
+ *   where its underlying type is expected, as `let` does;
+ * - two instances of one generic with different arguments (`Handle<A>` for
+ *   `Handle<B>`).
+ * The literal 0 stands for an opaque alias of an integer (opaque_zero_converts).
+ */
+void check_argument_type(ParserContext *ctx, Type *expected, ASTNode *arg);
 /**
  * @brief The module the alias `scope` names in the file being parsed; NULL when none. In 0.5
  * (FF_COMPATIBILITY_0_5) the program's table: an alias any file imports, the first import of it.

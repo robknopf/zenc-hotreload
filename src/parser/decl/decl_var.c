@@ -147,7 +147,8 @@ static int check_var_value(ParserContext *ctx, const char *name, Type *type_obj,
             int is_opaque = (type_obj->kind == TYPE_ALIAS && type_obj->alias.is_opaque_alias) ||
                             (t->kind == TYPE_ALIAS && t->alias.is_opaque_alias);
             if (!is_numeric && !is_pointer && !is_function && !is_struct && !is_array &&
-                (!is_opaque || !check_opaque_alias_compat(ctx, type_obj, t)))
+                (!is_opaque || !check_opaque_alias_compat(ctx, type_obj, t)) &&
+                !opaque_zero_converts(type_obj, init))
             {
                 char *expected = zen_c_type_spelling(ctx, type_obj);
                 char *got = zen_c_type_spelling(ctx, t);

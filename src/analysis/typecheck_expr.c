@@ -804,12 +804,16 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
                 int pointer_and_null =
                     (is_pointer_like(left_resolved) && is_null_literal(node->binary.right)) ||
                     (is_pointer_like(right_resolved) && is_null_literal(node->binary.left));
+                // A handle kind (an opaque alias of an integer) and the literal 0, by == and !=.
+                int handle_and_zero = (binop == OP_EQ || binop == OP_NE) &&
+                                      (opaque_zero_converts(left_type, node->binary.right) ||
+                                       opaque_zero_converts(right_type, node->binary.left));
                 // A generic parameter is compared once it is a type, in each instance.
                 int generic =
                     left_resolved->kind == TYPE_GENERIC || right_resolved->kind == TYPE_GENERIC;
 
                 if ((!left_numeric || !right_numeric) && !pointer_and_void_pointer &&
-                    !pointer_and_null && !generic)
+                    !pointer_and_null && !handle_and_zero && !generic)
                 {
                     if ((left_type && left_type->kind == TYPE_UNKNOWN) ||
                         (right_type && right_type->kind == TYPE_UNKNOWN))

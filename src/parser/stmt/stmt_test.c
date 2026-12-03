@@ -16,6 +16,7 @@
 #include "analysis/move_check.h"
 
 Type *curr_func_ret = NULL;
+int parsing_lambda_body = 0;
 
 static void auto_import_std_test(ParserContext *ctx)
 {
@@ -243,6 +244,13 @@ ASTNode *parse_return(ParserContext *ctx, Lexer *l)
     }
 
     check_returned_slice(ctx, n->ret.value);
+
+    // An opaque alias returned: as an argument is checked against its parameter (the same
+    // kind, its own file's conversions, or the literal 0: check_argument_type).
+    if (n->ret.value && curr_func_ret && !parsing_lambda_body)
+    {
+        check_argument_type(ctx, curr_func_ret, n->ret.value);
+    }
 
     if (lexer_peek(l).kind == TOK_SEMICOLON)
     {

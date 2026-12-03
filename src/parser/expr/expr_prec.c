@@ -1824,6 +1824,11 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
                             {
                                 is_null_assign = 1;
                             }
+                            // (and a handle kind's: opaque_zero_converts)
+                            if (opaque_zero_converts(lhs->type_info, rhs))
+                            {
+                                is_null_assign = 1;
+                            }
                         }
 
                         if (!is_null_assign)
