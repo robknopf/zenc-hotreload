@@ -1,0 +1,12 @@
+--- step 1
+step 1: 199990000
+--- step 2
+reload: changes in version 2:
+reload:   Node: size 16 -> 24 bytes, tag added at byte 0, 2 fields shifted down 8 bytes (value to next)
+reload: moved the heap: 20000 blocks to the new layout, 20000 pointers to them, keeping 312.5 KB of old blocks (312.5 KB in all): state.head->tag added
+step 2: 199990000
+--- step 3
+reload: changes in version 3:
+reload:   Node: 2 fields shifted up 8 bytes (value to next), tag moved from byte 0 to 16
+reload: moved the heap: 20000 blocks to the new layout, 20000 pointers to them, keeping 468.8 KB of old blocks (781.2 KB in all)
+step 3: 199990000

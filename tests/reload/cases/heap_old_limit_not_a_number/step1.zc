@@ -1,0 +1,13 @@
+// ZC_RELOAD_KEEP_OLD_HEAP that isn't a number of bytes ("lots", from this case's env) is
+// reported on stderr and the default limit kept: the old heap blocks are kept, not freed as
+// a limit of 0 would have them.
+import "std/io.zc"
+import "std/mem.zc"
+struct Extra { count: int; }
+struct State { extra: Extra*; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.extra == NULL { state.extra = alloc<Extra>(); }
+    state.extra.count = state.extra.count + 1;
+    println(f"version 1: count {state.extra.count}");
+}

@@ -1,0 +1,13 @@
+// A reload that can't be undone (--delete-old: the version before it is deleted) whose old
+// heap blocks are past the keep_old_heap limit (1 byte, from this case's env): they are freed
+// as it loads, which is said once, and its line doesn't say they are kept.
+import "std/io.zc"
+import "std/mem.zc"
+struct Extra { pad: i64; more: i64; count: int; }
+struct State { extra: Extra*; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.extra == NULL { state.extra = alloc<Extra>(); }
+    state.extra.count = state.extra.count + 1;
+    println(f"version 3: count {state.extra.count}");
+}

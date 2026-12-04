@@ -286,7 +286,9 @@ points at the old block, in the old layout. Register such pointers again in an
 
 So that such a pointer reads old data rather than freed memory, the old blocks are kept
 after the reload can't be undone any more: each reload's, up to `keep_old_heap(bytes)`
-in all (256 MB by default, or `ZC_RELOAD_KEEP_OLD_HEAP` in the environment). Past that,
+in all (256 MB by default, or `ZC_RELOAD_KEEP_OLD_HEAP` in the environment: a number of
+bytes, or one with `K`, `M` or `G`, as `64M`; anything else is reported and the default
+kept). Past that,
 the oldest reload's are freed first, and the first time that happens the reload says so:
 
 ```

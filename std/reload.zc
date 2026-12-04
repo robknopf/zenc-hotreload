@@ -1971,6 +1971,26 @@ raw {
     static void zl_free(struct ZlImage *im) { (void)im; }
     #endif
 
+    // A number of bytes as the environment gives it: digits, then K, M or G (of 1024) if
+    // any. 0 when `text` is anything else, or more than a size_t holds.
+    static int zr_bytes_parse(const char *text, size_t *bytes)
+    {
+        size_t n = 0;
+        const char *p = text;
+        if (*p < '0' || *p > '9') return 0;
+        for (; *p >= '0' && *p <= '9'; p++)
+        {
+            if (n > (SIZE_MAX - (size_t)(*p - '0')) / 10) return 0;
+            n = n * 10 + (size_t)(*p - '0');
+        }
+        int shift = *p == 'K' || *p == 'k' ? 10 : *p == 'M' || *p == 'm' ? 20 :
+                    *p == 'G' || *p == 'g' ? 30 : 0;
+        if (shift) p++;
+        if (*p || n > SIZE_MAX >> shift) return 0;
+        *bytes = n << shift;
+        return 1;
+    }
+
     static void *zr_new(const char *source, const char *c_file)
     {
         ZrReloader *r = (ZrReloader *)calloc(1, sizeof(ZrReloader));
@@ -1981,7 +2001,9 @@ raw {
         r->keep_old = 1;
         r->keep_old_heap = (size_t)256 << 20;
         const char *keep_heap = getenv("ZC_RELOAD_KEEP_OLD_HEAP");
-        if (keep_heap && *keep_heap) r->keep_old_heap = (size_t)strtoull(keep_heap, NULL, 10);
+        if (keep_heap && *keep_heap && !zr_bytes_parse(keep_heap, &r->keep_old_heap))
+            fprintf(stderr, "reload: ZC_RELOAD_KEEP_OLD_HEAP is \"%s\", not a number of bytes "
+                    "(as 1048576, 512K, 64M or 2G): keeping the default, 256 MB\n", keep_heap);
         r->verbose = 1;
         r->seen = -1;
         r->ino_fd = -1;
@@ -3420,6 +3442,21 @@ raw {
     #endif
     }
 
+    // Whether the first and the last of the `n` bytes at `p` are there (n > 0): what tells a
+    // block the allocator gave back to the system. One system call where that can be had.
+    static int zr_safe_probe(const void *p, size_t n)
+    {
+        const unsigned char *last = (const unsigned char *)p + n - 1;
+        unsigned char c[2];
+        if (((uintptr_t)p ^ (uintptr_t)last) < 4096) return zr_safe_read(c, p, 1); // one page
+    #if defined(__linux__)
+        struct iovec here = {c, 2}, there[2] = {{(void *)p, 1}, {(void *)last, 1}};
+        return process_vm_readv(getpid(), &here, 1, there, 2, 0) == 2;
+    #else
+        return zr_safe_read(c, p, 1) && zr_safe_read(c + 1, last, 1);
+    #endif
+    }
+
     // zr_safe_read can tell memory that is there from memory that isn't, here.
     static int zr_safe_read_works(void)
     {
@@ -3663,10 +3700,7 @@ raw {
                 // A block freed with free() (not dealloc<T>) is still in the table: one the
                 // allocator gave back to the system isn't read.
                 size_t bytes = B->b.elem_size * B->b.count;
-                unsigned char c;
-                int gone = bytes && zr_safe_read_works() &&
-                           (!zr_safe_read(&c, B->b.base, 1) ||
-                            !zr_safe_read(&c, (unsigned char *)B->b.base + bytes - 1, 1));
+                int gone = bytes && zr_safe_read_works() && !zr_safe_probe(B->b.base, bytes);
                 if (live) B->live = *live;
                 if (gone)
                 {
@@ -4213,29 +4247,42 @@ raw {
             r->heap_undo = (struct ZrHeapUndo *)calloc(n, sizeof(struct ZrHeapUndo));
             if (!r->heap_undo) r->heap_log_failed = 1;
         }
-        for (size_t i = 0; i < hp->nblocks; i++)
+        // (Which old blocks are the table's is asked before any is moved: the table sorts
+        // itself again at the first question after a change.)
+        for (size_t i = 0; i < hp->nblocks && r->heap_undo; i++)
         {
             ZrHpBlock *B = &hp->blocks[i];
             if (!B->nbase) continue;
-            int owned = zr_heap_block(B->b.base) != NULL;
-            zr_heap_move(B->b.base, B->nbase, B->b.type, B->nes, B->b.count);
-            if (r->heap_undo)
-            {
-                struct ZrHeapUndo *u = &r->heap_undo[r->nheap_undo++];
-                u->old = B->b;
-                u->nbase = B->nbase;
-                u->owned = owned;
-            }
+            struct ZrHeapUndo *u = &r->heap_undo[r->nheap_undo++];
+            u->old = B->b;
+            u->nbase = B->nbase;
+            u->owned = zr_heap_block(B->b.base) != NULL;
+        }
+        for (size_t i = 0; i < hp->nblocks; i++)
+        {
+            ZrHpBlock *B = &hp->blocks[i];
+            if (B->nbase) zr_heap_move(B->b.base, B->nbase, B->b.type, B->nes, B->b.count);
         }
         if (r->heap_log_failed) r->can_roll_back = 0;
         // (the generations past the limit freed first, so that the line says what is kept)
+        // A reload that can't be undone has its old blocks settled, now or (keep_old(false))
+        // when the version before it is deleted, as it loads: past the limit they are freed
+        // like any other generation, and the line doesn't say that they're kept.
         size_t mine = zr_heap_old_bytes(r->heap_undo, r->nheap_undo);
+        int settles = !r->can_roll_back || !r->keep_old;
         if (!r->can_roll_back) zr_heap_settle(r, log);
         else zr_heap_limit(r, log);
         if (log && (hp->rebuilt || hp->moved))
         {
             char kept[96] = "", a[32], b[32];
             size_t all = r->heap_kept + zr_heap_old_bytes(r->heap_undo, r->nheap_undo);
+            if (settles)
+            {
+                // (what zr_heap_limit leaves: the oldest generations go first, this one last)
+                if (mine > r->keep_old_heap) mine = all = 0;
+                for (size_t g = 0; g < r->nheap_gens && all > r->keep_old_heap; g++)
+                    all -= r->heap_gens[g].bytes;
+            }
             if (r->keep_old_heap && mine)
                 snprintf(kept, sizeof kept, ", keeping %s of old blocks (%s in all)",
                          zr_bytes_text(a, sizeof a, mine), zr_bytes_text(b, sizeof b, all));

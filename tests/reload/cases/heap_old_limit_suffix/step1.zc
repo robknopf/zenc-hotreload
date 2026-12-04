@@ -1,0 +1,13 @@
+// ZC_RELOAD_KEEP_OLD_HEAP with a suffix (1K, from this case's env): the first reload's 800
+// bytes of old Extras are under the limit and kept; the second's 3200 put the total past
+// it, so the first's are freed.
+import "std/io.zc"
+import "std/mem.zc"
+struct Extra { count: int; }
+struct State { extra: Extra*; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.extra == NULL { state.extra = alloc_n<Extra>(200); }
+    state.extra[199].count = state.extra[199].count + 1;
+    println(f"version 1: count {state.extra[199].count}");
+}

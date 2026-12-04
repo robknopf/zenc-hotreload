@@ -1,0 +1,23 @@
+// 20,000 blocks, one Node each in a list, whose layout changes twice: every one is rebuilt
+// and every pointer follows, in time that grows with their number and not its square (when
+// it did, this took over a minute).
+import "std/io.zc"
+import "std/mem.zc"
+struct Node { tag: i64; value: int; next: Node*; }
+struct State { started: bool; head: Node*; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if !state.started {
+        state.started = true;
+        for i in 0..20000 {
+            let n = alloc<Node>();
+            n.value = i;
+            n.next = state.head;
+            state.head = n;
+        }
+    }
+    let sum: i64 = 0;
+    let p = state.head;
+    while p != NULL { sum = sum + p.value; p = p.next; }
+    println(f"step 2: {sum}");
+}
