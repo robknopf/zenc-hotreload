@@ -34,8 +34,11 @@
 // with the old values moved into it; a pointer to an old global then points at the old
 // storage, which stays.
 //
-// What can't be moved is data behind a pointer to a type whose layout changed: it is in the
-// old layout, and how much of it there is isn't known. A version that would need that, or
+// The heap is moved too, where std/mem.zc allocated it: each block the state reaches whose
+// type's layout changed is rebuilt in the new layout, and every pointer into it pointed at
+// the new one ("The heap", below). What can't be moved is a value of a type whose layout changed
+// in memory std/mem.zc didn't allocate: how much of it there is, and what else points to it,
+// isn't known. A version that would need that, or
 // whose functions that the host looked up take other parameters, is not loaded: the running
 // version stays in use, and the reload says why and to restart. Each reload says what
 // changed in the module's types and globals, and what was done to the state (see
@@ -102,6 +105,10 @@ raw {
     #endif
     #ifdef __linux__
     #include <sys/inotify.h>
+    #include <sys/uio.h>
+    // (declared by <sys/uio.h> only with _GNU_SOURCE)
+    ssize_t process_vm_readv(pid_t, const struct iovec *, unsigned long, const struct iovec *,
+                             unsigned long, unsigned long);
     #include <elf.h>
     #include <link.h>
     #include <sys/sysmacros.h>
@@ -426,6 +433,16 @@ raw {
         // The C files the module links and the headers they include (zr_watch_refresh), for
         // poll(): they can be outside the watched directory.
         ZrDeps watched;
+        // What the last reload did to the heap ("The heap", zr_move_state), to undo it after a crash in the
+        // new code: each block it rebuilt in a new layout (the old one, as the table had it, and
+        // the new), and each pointer it changed where it was (in the host's block, a global, or
+        // a block that kept its layout: where, what it held, and that block, or NULL). The old
+        // blocks are freed once the reload can't be undone (zr_heap_settle).
+        struct ZrHeapUndo { ZrHeapBlock old; void *nbase; int owned; } *heap_undo;
+        size_t nheap_undo;
+        struct ZrHeapLog { void **at; void *was; void *block; const char *type; } *heap_log;
+        size_t nheap_log, heap_log_cap;
+        int heap_log_failed; // a pointer changed with no room to note it: it can't be undone
     } ZrReloader;
 
     static char *zr_strdup(const char *s)
@@ -2775,9 +2792,9 @@ raw {
     // new layout using both versions' manifests: fields by name (into nested structs too),
     // arrays element by element, enums by variant name, numbers converted to a new numeric
     // type. A field that is new keeps what the destination already holds (zero, or a
-    // global's initial value). What can't be moved is a pointer to a type that changed: the
-    // data behind it is in the old layout, and how much of it there is isn't known. A version
-    // that would need that is not loaded.
+    // global's initial value). Pointers are copied as they are: those into the heap's blocks
+    // that move are pointed at the new ones afterwards, and those that can't be are refused
+    // ("The heap", below).
 
     typedef struct
     {
@@ -2788,7 +2805,12 @@ raw {
         FILE *why;        // the problems, for the refusal message
         const ZcManifest *old;
         const ZcManifest *now;
+        struct ZrHeapPass *heap; // the blocks of the heap this reload moves, or NULL
     } ZrMove;
+
+    // The block of the table, as it was before this reload, that `p` points into (as
+    // zr_heap_find), or -1.
+    static long zr_hp_find(struct ZrHeapPass *hp, const void *p);
 
     static void zr_move_note(ZrMove *mv, const char *path, const char *fmt, ...)
     {
@@ -2973,6 +2995,13 @@ raw {
         return 0;
     }
 
+    // What goes between a path and a field of it: "state.rocks", "state.holder->extra".
+    static const char *zr_field_dot(const char *path)
+    {
+        size_t n = strlen(path);
+        return !n || (n >= 2 && !strcmp(path + n - 2, "->")) ? "" : ".";
+    }
+
     // A struct or union described by both manifests, moved field by field.
     static void zr_move_fields(ZrMove *mv, const char *path, const ZcMfType *ot,
                                const unsigned char *src, const ZcMfType *nt, unsigned char *dst,
@@ -2983,7 +3012,7 @@ raw {
         {
             const ZcMfField *nf = &nt->fields[i];
             const ZcMfField *of = zr_field_find(ot, zr_s(nf->name));
-            snprintf(sub, sizeof sub, "%s%s%s", path, *path ? "." : "", zr_s(nf->name));
+            snprintf(sub, sizeof sub, "%s%s%s", path, zr_field_dot(path), zr_s(nf->name));
             if (!of)
             {
                 zr_move_note(mv, sub, "added");
@@ -3002,7 +3031,7 @@ raw {
         for (unsigned j = 0; j < ot->nfields; j++)
         {
             if (zr_field_find(nt, zr_s(ot->fields[j].name))) continue;
-            snprintf(sub, sizeof sub, "%s%s%s", path, *path ? "." : "", zr_s(ot->fields[j].name));
+            snprintf(sub, sizeof sub, "%s%s%s", path, zr_field_dot(path), zr_s(ot->fields[j].name));
             zr_move_note(mv, sub, "dropped");
         }
     }
@@ -3050,9 +3079,16 @@ raw {
             zr_move_note(mv, path, "(a %s) not carried", zr_s(nt->zc_name));
             return;
         }
-        if (mv->dry) return;
         static const char *const buffer_field[] = {0, "data", "data", "vals", "ptr"};
         const unsigned char *odata = (const unsigned char *)zr_field_ptr(ot, src, buffer_field[kind]);
+        // A buffer std/mem.zc allocated is one of the heap's blocks: zr_hp_rebuild rebuilds it and
+        // points the container at the new one. The container itself is copied as it is.
+        if (mv->heap && odata && zr_hp_find(mv->heap, odata) >= 0)
+        {
+            if (!mv->dry) memcpy(dst, src, nt->size < ot->size ? nt->size : ot->size);
+            return;
+        }
+        if (mv->dry) return;
         unsigned long long cap = kind == ZR_BOX ? 1 : zr_field_int(ot, src, "cap");
         unsigned long long held = 0;
         unsigned char *ndata = NULL;
@@ -3088,6 +3124,8 @@ raw {
         }
         const ZcMfField *nb = zr_field_named(nt, buffer_field[kind]);
         memcpy(dst + nb->offset, &ndata, sizeof ndata);
+        // (in the table from now on: the next reload finds it, and moves it as a block)
+        if (ndata) zr_heap_note(ndata, elem, nes, (size_t)cap);
         const ZcMfType *et = zr_mf_find(mv->now, elem);
         zr_move_note(mv, path, "(a %s) %llu element%s moved to the new layout",
                      zr_s(nt->zc_name), held, held == 1 ? "" : "s");
@@ -3216,7 +3254,8 @@ raw {
             return;
         }
 
-        // Pointers: kept, unless what they point to changed.
+        // Pointers: copied as they are. One into a block of the heap that moves is pointed at
+        // the new block afterwards (zr_hp_forward); zr_hp_reach finds those that can't be.
         const char *op = zr_pointee(otype, obuf, sizeof obuf);
         const char *np = zr_pointee(ntype, nbuf, sizeof nbuf);
         if (op || np || strchr(otype, '(') || strchr(ntype, '('))
@@ -3224,11 +3263,6 @@ raw {
             if (strcmp(otype, ntype) != 0 || osize != nsize)
             {
                 zr_move_note(mv, path, "retyped from %s to %s, not carried", otype, ntype);
-                return;
-            }
-            if (np && zr_mf_find(mv->now, np) && zr_mf_changed(mv->old, mv->now, np, 0, NULL))
-            {
-                zr_move_problem(mv, path, "points to a %s, whose layout changed", np);
                 return;
             }
             if (!mv->dry) memcpy(dst, src, nsize);
@@ -3326,6 +3360,706 @@ raw {
             }
         }
         return found[0] ? found : NULL;
+    }
+
+    // ---- The heap ------------------------------------------------------------------------
+    //
+    // (zr_move_state: zr_hp_reach, zr_hp_rebuild, zr_hp_forward and zr_hp_finish.)
+    //
+    // A module built with --reload tells the host of each block std/mem.zc allocates for it,
+    // and as what type (std/reload_heap.zc). When a type's layout changes, the blocks the
+    // state reaches are moved. From the roots (the module's globals and the host's block),
+    // through every pointer, each block of the table a pointer lands in is reached. One whose
+    // type changed is rebuilt in a new block, in the new layout (zr_move_value, element by
+    // element), and every pointer into it, wherever it is, is pointed at the same element and
+    // field in the new block. A block that kept its layout stays where it is, and pointers in
+    // it are changed in place. The old blocks are kept until the reload can't be undone, and
+    // each pointer changed in place is noted, so that a crash in the new code puts it all back
+    // (zr_heap_undo).
+    //
+    // Memory std/mem.zc didn't allocate (malloc, an arena, a C library) is read as one value
+    // of the type that points to it, where the system lets the Reloader read memory that may
+    // not be there (Linux, Windows; elsewhere only its type is checked, as for a union), and
+    // it is never written. A version is refused when a pointer to a type whose layout changed
+    // lands in such memory, when such memory holds a pointer into a block that moves, and when
+    // a union holds a pointer to a type that changed.
+
+    static const ZcManifest *zr_version_manifest(ZrVersion *v);
+
+    // The live elements of a container's buffer (zr_container); kind 0: every element.
+    typedef struct { int kind; unsigned long long len, head, cap; const unsigned char *occ, *del; } ZrLive;
+
+    typedef struct
+    {
+        ZrHeapBlock b;        // as the table had it before the reload
+        int reached;
+        int changed;          // its type's layout changed: rebuilt at nbase
+        int stale;            // its elements aren't the old version's size of its type: left as is
+        ZrLive live;
+        unsigned char *nbase; // the new block, or NULL
+        size_t nes;           // the size of an element in the new layout
+        char *path;           // where it was first reached from: "state.rocks.data"
+        size_t order;         // the how-manyth block reached
+    } ZrHpBlock;
+
+    typedef struct { unsigned char *at; const char *type; char *path; long block; } ZrHpItem;
+
+    struct ZrHeapPass
+    {
+        ZrReloader *r;
+        ZrMove *mv;
+        int forward;      // pointing pointers at the new blocks (else: finding the blocks)
+        int log;          // while forwarding: note each pointer changed, to undo it
+        void *log_block;  // the block it is in, NULL for a root
+        const char *log_type; // that block's type (the table's copy)
+        int untracked;    // scanning a copy of memory the table doesn't have
+        ZrHpBlock *blocks; // the table, in address order
+        size_t nblocks;
+        ZrHpItem *items;  // what is still to be scanned
+        size_t nitems, items_cap;
+        uintptr_t *seen;  // memory not in the table already scanned (open addressing)
+        size_t seen_cap, nseen;
+        char **types;     // the names of types, each kept once
+        size_t ntypes;
+        size_t rebuilt, moved;
+        size_t nreached;
+        int reported;     // problems written to the refusal message
+    };
+
+    // `n` bytes at `src` into `dst`, if the memory is there. 0 where that can't be known.
+    static int zr_safe_read(void *dst, const void *src, size_t n)
+    {
+    #if defined(__linux__)
+        struct iovec here = {dst, n}, there = {(void *)src, n};
+        return process_vm_readv(getpid(), &here, 1, &there, 1, 0) == (ssize_t)n;
+    #elif defined(_WIN32)
+        SIZE_T got = 0;
+        return ReadProcessMemory(GetCurrentProcess(), src, dst, n, &got) && got == n;
+    #else
+        (void)dst;
+        (void)src;
+        (void)n;
+        return 0;
+    #endif
+    }
+
+    static long zr_hp_find(struct ZrHeapPass *hp, const void *p)
+    {
+        if (!hp || !p) return -1;
+        size_t lo = 0, hi = hp->nblocks;
+        while (lo < hi)
+        {
+            size_t mid = lo + (hi - lo) / 2;
+            if ((uintptr_t)hp->blocks[mid].b.base <= (uintptr_t)p) lo = mid + 1;
+            else hi = mid;
+        }
+        if (lo == 0) return -1;
+        const ZrHeapBlock *b = &hp->blocks[lo - 1].b;
+        return (uintptr_t)p - (uintptr_t)b->base <= b->elem_size * b->count ? (long)(lo - 1) : -1;
+    }
+
+    // A problem, in the dry run: the first few are said.
+    static void zr_hp_problem(struct ZrHeapPass *hp, const char *path, const char *fmt, ...)
+    {
+        ZrMove *mv = hp->mv;
+        if (!mv->dry) return;
+        if (hp->reported++ >= 8)
+        {
+            mv->problems++;
+            return;
+        }
+        char msg[512];
+        va_list ap;
+        va_start(ap, fmt);
+        vsnprintf(msg, sizeof msg, fmt, ap);
+        va_end(ap);
+        zr_move_problem(mv, path, "%s", msg);
+    }
+
+    static const char *zr_hp_type(struct ZrHeapPass *hp, const char *type)
+    {
+        for (size_t i = 0; i < hp->ntypes; i++)
+            if (!strcmp(hp->types[i], type)) return hp->types[i];
+        char **grown = (char **)realloc(hp->types, (hp->ntypes + 1) * sizeof(char *));
+        if (!grown) return NULL;
+        hp->types = grown;
+        char *copy = zr_strdup(type);
+        if (!copy) return NULL;
+        hp->types[hp->ntypes++] = copy;
+        return copy;
+    }
+
+    // 1 if memory not in the table at `p` was scanned already; else it is from now on.
+    static int zr_hp_seen(struct ZrHeapPass *hp, const void *p)
+    {
+        if ((hp->nseen + 1) * 2 > hp->seen_cap)
+        {
+            size_t cap = hp->seen_cap ? hp->seen_cap * 2 : 256;
+            uintptr_t *t = (uintptr_t *)calloc(cap, sizeof(uintptr_t));
+            if (!t) return 1;
+            for (size_t i = 0; i < hp->seen_cap; i++)
+            {
+                if (!hp->seen[i]) continue;
+                size_t k = (size_t)((hp->seen[i] >> 3) * 0x9E3779B97F4A7C15ULL) & (cap - 1);
+                while (t[k]) k = (k + 1) & (cap - 1);
+                t[k] = hp->seen[i];
+            }
+            free(hp->seen);
+            hp->seen = t;
+            hp->seen_cap = cap;
+        }
+        uintptr_t v = (uintptr_t)p;
+        size_t k = (size_t)((v >> 3) * 0x9E3779B97F4A7C15ULL) & (hp->seen_cap - 1);
+        for (; hp->seen[k]; k = (k + 1) & (hp->seen_cap - 1))
+            if (hp->seen[k] == v) return 1;
+        hp->seen[k] = v;
+        hp->nseen++;
+        return 0;
+    }
+
+    static void zr_hp_push(struct ZrHeapPass *hp, unsigned char *at, const char *type, const char *path, long block)
+    {
+        if (!type) return;
+        if (hp->nitems == hp->items_cap)
+        {
+            size_t cap = hp->items_cap ? hp->items_cap * 2 : 256;
+            ZrHpItem *grown = (ZrHpItem *)realloc(hp->items, cap * sizeof(ZrHpItem));
+            if (!grown) return;
+            hp->items = grown;
+            hp->items_cap = cap;
+        }
+        ZrHpItem *it = &hp->items[hp->nitems++];
+        it->at = at;
+        it->type = type;
+        it->path = zr_strdup(path ? path : "");
+        it->block = block;
+    }
+
+    // `path` and a field of it: "state.holder", "state.holder->extra".
+    static void zr_hp_sub(char *out, size_t size, const char *path, const char *name)
+    {
+        snprintf(out, size, "%s%s%s", path, zr_field_dot(path), name);
+    }
+
+    // A block of `type` must be rebuilt: the layout of what it holds by value changed.
+    static int zr_hp_changed(struct ZrHeapPass *hp, const char *type)
+    {
+        char buf[256];
+        const char *held = zr_mf_held(type, buf, sizeof buf);
+        return held && zr_mf_find(hp->mv->old, held) && zr_mf_find(hp->mv->now, held) &&
+               zr_mf_changed(hp->mv->old, hp->mv->now, held, 0, NULL);
+    }
+
+    // Where byte `off` of a value of type `type` (osize bytes in the old layout, nsize in the
+    // new) is in the new layout, for a pointer to a `want` (NULL: to the value itself); -1 if
+    // the new version doesn't have it. A pointer to a value's start is also one to its first
+    // field: the type it points to says which.
+    static long zr_hp_map(struct ZrHeapPass *hp, const char *type, unsigned osize, unsigned nsize,
+                          unsigned long off, const char *want, int depth)
+    {
+        if (off == 0 && (!want || !strcmp(want, type))) return 0;
+        if (depth > 64) return -1;
+        char elem[256];
+        unsigned n = 0;
+        if (zr_array_of(type, elem, sizeof elem, &n))
+        {
+            unsigned oes = osize / n, nes = nsize / n;
+            if (!oes || !nes) return -1;
+            long w = zr_hp_map(hp, elem, oes, nes, off % oes, want, depth + 1);
+            return w < 0 ? -1 : (long)((off / oes) * nes) + w;
+        }
+        const ZcMfType *ot = zr_mf_find(hp->mv->old, type), *nt = zr_mf_find(hp->mv->now, type);
+        if (!ot || !nt || ot->kind != 1 || nt->kind != 1)
+            return off == 0 ? 0 : osize == nsize ? (long)off : -1;
+        for (unsigned i = 0; i < ot->nfields; i++)
+        {
+            const ZcMfField *of = &ot->fields[i];
+            if (of->bits || off < of->offset || off >= (unsigned long)of->offset + of->size) continue;
+            const ZcMfField *nf = zr_field_find(nt, zr_s(of->name));
+            if (!nf || nf->bits) return -1;
+            if (strcmp(zr_s(of->type), zr_s(nf->type)) != 0) // retyped: its start only
+                return off == of->offset ? (long)nf->offset : -1;
+            long w = zr_hp_map(hp, zr_s(of->type), of->size, nf->size, off - of->offset, want, depth + 1);
+            return w < 0 ? -1 : (long)nf->offset + w;
+        }
+        return off == 0 ? 0 : -1; // padding
+    }
+
+    // Where `p`, into block B, is in B's new block; NULL if the new version doesn't have it.
+    // With no new block yet (the dry run), any address that isn't NULL.
+    static unsigned char *zr_hp_translate(struct ZrHeapPass *hp, const ZrHpBlock *B, const void *p,
+                                          const char *want)
+    {
+        unsigned char *nbase = B->nbase ? B->nbase : (unsigned char *)B->b.base;
+        uintptr_t off = (uintptr_t)p - (uintptr_t)B->b.base;
+        size_t oes = B->b.elem_size;
+        if (off == oes * B->b.count) return nbase + B->nes * B->b.count; // one past the end
+        long w = zr_hp_map(hp, B->b.type, (unsigned)oes, (unsigned)B->nes, off % oes, want, 0);
+        return w < 0 ? NULL : nbase + (off / oes) * B->nes + (size_t)w;
+    }
+
+    static void zr_heap_log(ZrReloader *r, void **at, void *was, void *block, const char *type)
+    {
+        if (r->nheap_log == r->heap_log_cap)
+        {
+            size_t cap = r->heap_log_cap ? r->heap_log_cap * 2 : 256;
+            struct ZrHeapLog *grown = (struct ZrHeapLog *)realloc(r->heap_log, cap * sizeof(*grown));
+            if (!grown)
+            {
+                r->heap_log_failed = 1;
+                return;
+            }
+            r->heap_log = grown;
+            r->heap_log_cap = cap;
+        }
+        struct ZrHeapLog *l = &r->heap_log[r->nheap_log++];
+        l->at = at;
+        l->was = was;
+        l->block = block;
+        l->type = type;
+    }
+
+    // A pointer (at `slot`, to a `pointee`; NULL for a function or unknown): finding, the
+    // block it lands in is reached (with `live`, the elements a container holds in it);
+    // forwarding, it is pointed at the new block.
+    static void zr_hp_pointer(struct ZrHeapPass *hp, unsigned char *slot, const char *pointee,
+                              const char *path, const ZrLive *live)
+    {
+        void *p;
+        memcpy(&p, slot, sizeof p);
+        if (!p) return;
+        const char *want = pointee && strcmp(pointee, "void") ? pointee : NULL;
+        long i = zr_hp_find(hp, p);
+        if (hp->forward)
+        {
+            if (i < 0 || !hp->blocks[i].nbase) return;
+            unsigned char *np = zr_hp_translate(hp, &hp->blocks[i], p, want);
+            if (!np || np == (unsigned char *)p) return;
+            if (hp->log) zr_heap_log(hp->r, (void **)slot, p, hp->log_block, hp->log_type);
+            memcpy(slot, &np, sizeof np);
+            hp->moved++;
+            return;
+        }
+        const ZcManifest *om = hp->mv->old, *nm = hp->mv->now;
+        if (i >= 0)
+        {
+            ZrHpBlock *B = &hp->blocks[i];
+            if (!B->reached)
+            {
+                B->reached = 1;
+                B->order = hp->nreached++;
+                B->path = zr_strdup(path);
+                B->changed = zr_hp_changed(hp, B->b.type);
+                B->nes = B->changed ? zr_type_size(nm, B->b.type) : B->b.elem_size;
+                unsigned osz = zr_type_size(om, B->b.type);
+                B->stale = !B->b.elem_size || (osz && osz != B->b.elem_size) || !B->nes;
+                if (live) B->live = *live;
+                if (!B->stale) zr_hp_push(hp, (unsigned char *)B->b.base, B->b.type, path, i);
+                else if (B->changed)
+                    zr_hp_problem(hp, path, "points to %zu bytes of %s on the heap, not the "
+                                  "old version's layout of it either, so it can't be moved",
+                                  B->b.elem_size, B->b.type);
+            }
+            else if (live && !B->live.kind)
+                B->live = *live; // a container's: its elements are what counts
+            if (B->changed && !B->stale)
+            {
+                if (hp->untracked)
+                    zr_hp_problem(hp, path, "points into a %s on the heap, whose layout changed, "
+                                  "from memory std/mem.zc didn't allocate (alloc<T>), which the "
+                                  "Reloader doesn't change", B->b.type);
+                else if (!zr_hp_translate(hp, B, p, want))
+                    zr_hp_problem(hp, path, "points into a %s on the heap, at a part of it the new "
+                                  "version doesn't have", B->b.type);
+            }
+            return;
+        }
+        // Not in the table.
+        if (!want) return;
+        const ZcMfType *t = zr_mf_find(om, want);
+        if (!t) return;
+        if (zr_mf_find(nm, want) && zr_mf_changed(om, nm, want, 0, NULL))
+        {
+            zr_hp_problem(hp, path, "points to a %s, whose layout changed, that std/mem.zc didn't "
+                          "allocate (alloc<T>), so it can't be moved", want);
+            return;
+        }
+        if (t->kind == 3 || zr_hp_seen(hp, p)) return;
+        zr_hp_push(hp, (unsigned char *)p, zr_hp_type(hp, want), path, -1);
+    }
+
+    static ZrLive zr_hp_live(struct ZrHeapPass *hp, const ZcMfType *t, const unsigned char *at, int kind)
+    {
+        ZrLive lv;
+        memset(&lv, 0, sizeof lv);
+        lv.kind = kind;
+        if (kind == ZR_VEC) lv.len = zr_field_int(t, at, "len");
+        else if (kind == ZR_QUEUE)
+        {
+            lv.len = zr_field_int(t, at, "count");
+            lv.head = zr_field_int(t, at, "head");
+            lv.cap = zr_field_int(t, at, "cap");
+        }
+        else if (kind == ZR_MAP)
+        {
+            lv.cap = zr_field_int(t, at, "cap");
+            lv.occ = (const unsigned char *)zr_field_ptr(t, at, "occupied");
+            lv.del = zr_field_named(t, "deleted") ? (const unsigned char *)zr_field_ptr(t, at, "deleted") : NULL;
+            // Read only flags the table says are there.
+            long o = zr_hp_find(hp, lv.occ), d = zr_hp_find(hp, lv.del);
+            if (o < 0 || hp->blocks[o].b.base != lv.occ || hp->blocks[o].b.elem_size * hp->blocks[o].b.count < lv.cap)
+                lv.kind = 0;
+            if (d < 0 || hp->blocks[d].b.base != lv.del || hp->blocks[d].b.elem_size * hp->blocks[d].b.count < lv.cap)
+                lv.del = NULL;
+        }
+        return lv;
+    }
+
+    static int zr_hp_is_live(const ZrHpBlock *B, size_t k)
+    {
+        const ZrLive *l = &B->live;
+        switch (l->kind)
+        {
+        case ZR_VEC: return k < l->len;
+        case ZR_QUEUE:
+            return l->cap && k < l->cap && (k + l->cap - l->head % l->cap) % l->cap < l->len;
+        case ZR_MAP: return k < l->cap && l->occ[k] && !(l->del && l->del[k]);
+        case ZR_BOX: return k == 0;
+        default: return 1;
+        }
+    }
+
+    // Every pointer in a value of type `type` (`size` bytes at `at`), as the manifest `m`
+    // describes it.
+    static void zr_hp_scan(struct ZrHeapPass *hp, const ZcManifest *m, const char *type,
+                           unsigned char *at, unsigned size, const char *path, int depth)
+    {
+        if (depth > 64 || !type || strchr(type, '(') || zr_num(type)) return;
+        char buf[256], sub[512];
+        unsigned n = 0;
+        if (zr_array_of(type, buf, sizeof buf, &n))
+        {
+            unsigned es = size / n;
+            if (!es || zr_num(buf)) return;
+            for (unsigned i = 0; i < n; i++)
+            {
+                snprintf(sub, sizeof sub, "%s[%u]", path, i);
+                zr_hp_scan(hp, m, buf, at + (size_t)i * es, es, sub, depth + 1);
+            }
+            return;
+        }
+        if (strchr(type, '*'))
+        {
+            if (size == sizeof(void *)) zr_hp_pointer(hp, at, zr_pointee(type, buf, sizeof buf), path, NULL);
+            return;
+        }
+        const ZcMfType *t = zr_mf_find(m, type);
+        if (!t) return;
+        if (t->kind == 1)
+        {
+            static const char *const buffer_field[] = {0, "data", "data", "vals", "ptr"};
+            char eb[256];
+            const char *elem = NULL;
+            int ck = zr_container(t, eb, sizeof eb, &elem);
+            for (unsigned i = 0; i < t->nfields; i++)
+            {
+                const ZcMfField *f = &t->fields[i];
+                if (f->bits) continue;
+                zr_hp_sub(sub, sizeof sub, path, zr_s(f->name));
+                if (ck && !strcmp(zr_s(f->name), buffer_field[ck]))
+                {
+                    ZrLive lv = zr_hp_live(hp, t, at, ck);
+                    zr_hp_pointer(hp, at + f->offset, elem, sub, &lv);
+                    continue;
+                }
+                zr_hp_scan(hp, m, zr_s(f->type), at + f->offset, f->size, sub, depth + 1);
+            }
+            return;
+        }
+        if (t->kind == 2) // a union: which member holds isn't known
+        {
+            if (hp->forward || !hp->mv->dry) return;
+            for (unsigned i = 0; i < t->nfields; i++)
+            {
+                zr_hp_sub(sub, sizeof sub, path, zr_s(t->fields[i].name));
+                zr_check_pointers(hp->mv, sub, t->fields[i].type, depth + 1);
+            }
+            return;
+        }
+        if (t->kind == 4) // an enum with payloads: the variant it holds
+        {
+            const ZcMfField *tag = zr_field_find(t, "tag"), *data = zr_field_find(t, "data");
+            if (!tag || !data) return;
+            const ZcMfVariant *v = zr_variant_by_value(t, zr_int_read(at + tag->offset, tag->size));
+            if (!v || !v->payload) return;
+            unsigned ps = zr_type_size(m, v->payload);
+            if (!ps || ps > data->size) return;
+            snprintf(sub, sizeof sub, "%s(%s)", path, zr_s(v->name));
+            zr_hp_scan(hp, m, v->payload, at + data->offset, ps, sub, depth + 1);
+        }
+    }
+
+    // One element of a block, by its path.
+    static void zr_hp_elem_path(char *out, size_t size, const char *path, const ZrHpBlock *B, size_t k)
+    {
+        if (B->b.count == 1) snprintf(out, size, "%s->", path);
+        else snprintf(out, size, "%s[%zu]", path, k);
+    }
+
+    // Scans what is still to be scanned, finding blocks, until nothing is.
+    static void zr_hp_drain(struct ZrHeapPass *hp)
+    {
+        char sub[512];
+        while (hp->nitems)
+        {
+            ZrHpItem it = hp->items[--hp->nitems];
+            const char *path = it.path ? it.path : "";
+            if (it.block >= 0)
+            {
+                ZrHpBlock *B = &hp->blocks[it.block];
+                for (size_t k = 0; k < B->b.count && !zr_num(B->b.type); k++)
+                {
+                    if (!zr_hp_is_live(B, k)) continue;
+                    zr_hp_elem_path(sub, sizeof sub, path, B, k);
+                    zr_hp_scan(hp, hp->mv->old, B->b.type, (unsigned char *)B->b.base + k * B->b.elem_size,
+                               (unsigned)B->b.elem_size, sub, 0);
+                }
+            }
+            else
+            {
+                unsigned size = zr_type_size(hp->mv->old, it.type);
+                unsigned char *copy = size ? (unsigned char *)malloc(size) : NULL;
+                if (copy && zr_safe_read(copy, it.at, size))
+                {
+                    snprintf(sub, sizeof sub, "%s->", path);
+                    hp->untracked++;
+                    zr_hp_scan(hp, hp->mv->old, it.type, copy, size, sub, 0);
+                    hp->untracked--;
+                }
+                else if (hp->mv->dry)
+                    zr_check_pointers(hp->mv, path, it.type, 0);
+                free(copy);
+            }
+            free(it.path);
+        }
+    }
+
+    // The table as it is now: what this reload moves.
+    static void zr_hp_begin(struct ZrHeapPass *hp, ZrReloader *r, ZrMove *mv)
+    {
+        memset(hp, 0, sizeof *hp);
+        hp->r = r;
+        hp->mv = mv;
+        mv->heap = hp;
+        size_t n = zr_heap_count();
+        hp->blocks = (ZrHpBlock *)calloc(n ? n : 1, sizeof(ZrHpBlock));
+        if (!hp->blocks) return; // none: what points to a changed type is refused
+        for (size_t i = 0; i < n; i++)
+        {
+            const ZrHeapBlock *b = zr_heap_at(i);
+            if (!b) break;
+            hp->blocks[hp->nblocks++].b = *b;
+        }
+    }
+
+    static void zr_hp_end(struct ZrHeapPass *hp)
+    {
+        for (size_t i = 0; i < hp->nitems; i++) free(hp->items[i].path);
+        free(hp->items);
+        free(hp->seen);
+        for (size_t i = 0; i < hp->ntypes; i++) free(hp->types[i]);
+        free(hp->types);
+        for (size_t i = 0; i < hp->nblocks; i++) free(hp->blocks[i].path);
+        free(hp->blocks);
+        hp->mv->heap = NULL;
+    }
+
+    // The blocks the state reaches from the old roots: the globals as they are stored (`was`),
+    // and the host's block, as the old manifest `om` describes them.
+    static void zr_hp_reach(struct ZrHeapPass *hp, const ZcMfGlobal *was, unsigned nwas, const ZcManifest *om)
+    {
+        ZrReloader *r = hp->r;
+        for (unsigned i = 0; was && i < nwas; i++)
+        {
+            if ((was[i].flags & 2) || !was[i].addr) continue;
+            zr_hp_scan(hp, om, zr_s(was[i].type), (unsigned char *)was[i].addr, was[i].size, zr_s(was[i].name), 0);
+        }
+        int amb = 0;
+        const char *st = r->state ? zr_state_type(r, om, &amb) : NULL;
+        const ZcMfType *t = st && !amb ? zr_mf_find(om, st) : NULL;
+        if (t && t->size <= r->state_size)
+        {
+            char root[256];
+            snprintf(root, sizeof root, "%s", st);
+            zr_hp_scan(hp, om, root, r->state, t->size, "state", 0);
+        }
+        zr_hp_drain(hp);
+    }
+
+    // Each block reached whose type changed, rebuilt in a new block in the new layout, in the
+    // order they were reached (what isn't simply kept of the first of each type is said in
+    // `notes`). Its pointers are copied as they are, and pointed at new blocks by
+    // zr_hp_forward.
+    static void zr_hp_rebuild(struct ZrHeapPass *hp, FILE *notes)
+    {
+        ZrMove *mv = hp->mv;
+        size_t cap = hp->nreached ? hp->nreached : 1;
+        const char **said = (const char **)calloc(cap, sizeof(char *));
+        size_t *by_order = (size_t *)malloc(cap * sizeof(size_t));
+        size_t nsaid = 0;
+        if (by_order)
+            for (size_t i = 0; i < hp->nblocks; i++)
+                if (hp->blocks[i].reached) by_order[hp->blocks[i].order] = i;
+        for (size_t j = 0; j < hp->nblocks; j++)
+        {
+            size_t i = by_order ? (j < hp->nreached ? by_order[j] : hp->nblocks) : j;
+            if (i >= hp->nblocks) break;
+            ZrHpBlock *B = &hp->blocks[i];
+            if (!B->reached || !B->changed || B->stale) continue;
+            unsigned char *nb = (unsigned char *)calloc(B->b.count ? B->b.count : 1, B->nes);
+            if (!nb)
+            {
+                fprintf(stderr, "reload: out of memory: %zu of %s on the heap not moved to the new "
+                        "layout\n", B->b.count, B->b.type);
+                continue;
+            }
+            B->nbase = nb;
+            hp->rebuilt++;
+            int say = 1;
+            for (size_t j = 0; j < nsaid && say; j++) say = said[j] != B->b.type;
+            if (say && said) said[nsaid++] = B->b.type;
+            char path[256];
+            snprintf(path, sizeof path, B->b.count == 1 ? "%s->" : "%s[]", B->path ? B->path : "");
+            for (size_t k = 0; k < B->b.count; k++)
+            {
+                if (!zr_hp_is_live(B, k)) continue;
+                ZrMove each = *mv;
+                each.notes = say ? notes : NULL;
+                zr_move_value(&each, path, B->b.type, (unsigned)B->b.elem_size,
+                              (const unsigned char *)B->b.base + k * B->b.elem_size, B->b.type,
+                              (unsigned)B->nes, nb + k * B->nes, 1);
+                if (say) mv->nnotes = each.nnotes;
+                say = 0;
+            }
+        }
+        free(said);
+        free(by_order);
+    }
+
+    // Every pointer into a rebuilt block, pointed at the new one: in the new blocks, in the
+    // blocks that kept their layout, and in the roots (the version `next`'s globals and the
+    // host's block, in the new layout by now). Those changed in place are noted, to undo.
+    static void zr_hp_forward(struct ZrHeapPass *hp, ZrVersion *next)
+    {
+        ZrReloader *r = hp->r;
+        const ZcManifest *nm = hp->mv->now;
+        hp->forward = 1;
+        for (size_t i = 0; i < hp->nblocks; i++)
+        {
+            ZrHpBlock *B = &hp->blocks[i];
+            if (!B->reached || B->stale || zr_num(B->b.type) || (B->changed && !B->nbase)) continue;
+            unsigned char *base = B->nbase ? B->nbase : (unsigned char *)B->b.base;
+            hp->log = !B->nbase;
+            hp->log_block = B->b.base;
+            hp->log_type = B->b.type;
+            for (size_t k = 0; k < B->b.count; k++)
+                if (zr_hp_is_live(B, k))
+                    zr_hp_scan(hp, nm, B->b.type, base + k * B->nes, (unsigned)B->nes, "", 0);
+        }
+        hp->log = 1;
+        hp->log_block = NULL;
+        hp->log_type = NULL;
+        const ZcManifest *live = zr_version_manifest(next);
+        for (unsigned i = 0; live && i < live->nglobals; i++)
+        {
+            const ZcMfGlobal *g = &live->globals[i];
+            if ((g->flags & 2) || !g->addr) continue;
+            zr_hp_scan(hp, nm, zr_s(g->type), (unsigned char *)g->addr, g->size, "", 0);
+        }
+        int amb = 0;
+        const char *st = r->state ? zr_state_type(r, nm, &amb) : NULL;
+        const ZcMfType *t = st && !amb ? zr_mf_find(nm, st) : NULL;
+        if (t && t->size <= r->state_size)
+        {
+            char root[256];
+            snprintf(root, sizeof root, "%s", st);
+            zr_hp_scan(hp, nm, root, r->state, t->size, "", 0);
+        }
+        hp->forward = 0;
+    }
+
+    // The old blocks of the last reload freed: it can't be undone any more. (Only those that
+    // were the table's when they were rebuilt: one the module freed itself isn't freed again.)
+    static void zr_heap_settle(ZrReloader *r)
+    {
+        for (size_t i = 0; i < r->nheap_undo; i++)
+            if (r->heap_undo[i].owned) free(r->heap_undo[i].old.base);
+        free(r->heap_undo);
+        r->heap_undo = NULL;
+        r->nheap_undo = 0;
+        r->nheap_log = 0;
+        r->heap_log_failed = 0;
+    }
+
+    // The last reload's moves of the heap undone: the pointers it changed in place hold what
+    // they held (but for those in a block the new code has freed since: one not in the table,
+    // or another block there now), and the table has
+    // the old blocks again. The new blocks are left (the new code may have kept pointers to
+    // them where nothing undoes).
+    static void zr_heap_undo(ZrReloader *r)
+    {
+        for (size_t i = r->nheap_log; i-- > 0;)
+        {
+            struct ZrHeapLog *l = &r->heap_log[i];
+            const ZrHeapBlock *b = l->block ? zr_heap_block(l->block) : NULL;
+            if (l->block && (!b || b->type != l->type)) continue;
+            memcpy(l->at, &l->was, sizeof l->was);
+        }
+        for (size_t i = 0; i < r->nheap_undo; i++)
+        {
+            struct ZrHeapUndo *u = &r->heap_undo[i];
+            zr_heap_move(u->nbase, u->old.base, u->old.type, u->old.elem_size, u->old.count);
+        }
+        free(r->heap_undo);
+        r->heap_undo = NULL;
+        r->nheap_undo = 0;
+        r->nheap_log = 0;
+        r->heap_log_failed = 0;
+    }
+
+    // The table told of the new blocks, and what undoing it needs kept; the rebuilt notes
+    // (`notes`, `nnotes` of them) written to `log`.
+    static void zr_hp_finish(struct ZrHeapPass *hp, FILE *log, const char *notes, int nnotes)
+    {
+        ZrReloader *r = hp->r;
+        size_t n = 0;
+        for (size_t i = 0; i < hp->nblocks; i++) n += hp->blocks[i].nbase != NULL;
+        if (n)
+        {
+            r->heap_undo = (struct ZrHeapUndo *)calloc(n, sizeof(struct ZrHeapUndo));
+            if (!r->heap_undo) r->heap_log_failed = 1;
+        }
+        for (size_t i = 0; i < hp->nblocks; i++)
+        {
+            ZrHpBlock *B = &hp->blocks[i];
+            if (!B->nbase) continue;
+            int owned = zr_heap_block(B->b.base) != NULL;
+            zr_heap_move(B->b.base, B->nbase, B->b.type, B->nes, B->b.count);
+            if (r->heap_undo)
+            {
+                struct ZrHeapUndo *u = &r->heap_undo[r->nheap_undo++];
+                u->old = B->b;
+                u->nbase = B->nbase;
+                u->owned = owned;
+            }
+        }
+        if (log && (hp->rebuilt || hp->moved))
+            fprintf(log, "reload: moved the heap: %zu block%s to the new layout, %zu pointer%s to "
+                    "%s%s%s\n", hp->rebuilt, hp->rebuilt == 1 ? "" : "s", hp->moved,
+                    hp->moved == 1 ? "" : "s", hp->rebuilt == 1 ? "it" : "them", nnotes ? ": " : "",
+                    nnotes ? notes : "");
+        if (r->heap_log_failed) r->can_roll_back = 0;
+        if (!r->can_roll_back) zr_heap_settle(r);
     }
 
     // ---- Globals that outlive the code ---------------------------------------------------
@@ -4035,28 +4769,32 @@ raw {
                                 "host calls it the old way");
         }
 
-        // No pointer in the state may lead to a type whose layout changed.
-        if (dry)
-        {
-            for (unsigned i = 0; i < nm->nglobals; i++)
-                if (!(nm->globals[i].flags & 2))
-                    zr_check_pointers(&mv, zr_s(nm->globals[i].name), nm->globals[i].type, 0);
-            int amb = 0;
-            const char *st = r->state ? zr_state_type(r, nm, &amb) : NULL;
-            char root[256];
-            if (st)
-            {
-                snprintf(root, sizeof root, "%s", st);
-                zr_check_pointers(&mv, "state", root, 0);
-            }
-        }
-
-        // The globals whose storage changed (all of them, in a version that defines its own;
-        // those given storage of their own by zr_store_extend otherwise), from where they were.
+        // The heap the state reaches: every pointer to a type whose layout changed must land in
+        // a block that can be moved (found here, in the dry run, from the state as it is), and
+        // those blocks are rebuilt in the new layout.
         char *text = NULL;
         size_t len = 0;
         const ZcMfGlobal *was = r->store_prev ? r->store_prev : r->store;
         unsigned nwas = r->store_prev ? r->nstore_prev : r->nstore;
+        struct ZrHeapPass hp;
+        if (!dry) zr_heap_settle(r); // the reload before this one can't be undone now
+        zr_hp_begin(&hp, r, &mv);
+        zr_hp_reach(&hp, was, nwas, om);
+        char *heap_text = NULL;
+        size_t heap_len = 0;
+        int heap_nnotes = 0;
+        if (!dry)
+        {
+            mv.notes = zr_ms_open(&heap_text, &heap_len);
+            mv.nnotes = 0;
+            zr_hp_rebuild(&hp, mv.notes);
+            if (mv.notes) zr_ms_close(mv.notes);
+            heap_nnotes = mv.nnotes;
+            mv.notes = NULL;
+        }
+
+        // The globals whose storage changed (all of them, in a version that defines its own;
+        // those given storage of their own by zr_store_extend otherwise), from where they were.
         if ((next->owns_globals || r->store_prev) && was)
         {
             const ZcManifest *live = zr_version_manifest(next);
@@ -4105,7 +4843,12 @@ raw {
             else if (changed && nt && ot)
             {
                 unsigned char *old = dry ? r->state : (unsigned char *)malloc(ot->size);
-                if (!old) return 1;
+                if (!old)
+                {
+                    zr_hp_end(&hp);
+                    free(heap_text);
+                    return 1;
+                }
                 if (!dry)
                 {
                     memcpy(old, r->state, ot->size);
@@ -4126,6 +4869,15 @@ raw {
                 }
             }
         }
+
+        // Pointers into the blocks rebuilt, pointed at the new ones.
+        if (!dry)
+        {
+            zr_hp_forward(&hp, next);
+            zr_hp_finish(&hp, log, heap_text ? heap_text : "", heap_nnotes);
+        }
+        free(heap_text);
+        zr_hp_end(&hp);
         return mv.problems;
     }
 
@@ -5041,7 +5793,11 @@ raw {
             int fallback = i == r->old_count - 1 && r->keep_old;
             if (!fallback && o.im && zr_release(r, &o))
             {
-                if (i == r->old_count - 1) r->can_roll_back = 0;
+                if (i == r->old_count - 1)
+                {
+                    r->can_roll_back = 0;
+                    zr_heap_settle(r);
+                }
                 continue;
             }
             r->old[w++] = o;
@@ -5507,6 +6263,8 @@ raw {
         }
         free(back.slot);
     #endif
+        // The heap: the pointers the reload changed where they were, and the table's blocks.
+        zr_heap_undo(r);
         // The host's block: as it is, if the reload didn't change its type (what the frames
         // that did run did to it is kept); else as it was before the reload moved it.
         if (r->state && r->state_before)
@@ -6045,6 +6803,9 @@ raw {
         zr_store_settle(r, 1);
         zr_store_free(r);
         for (unsigned i = 0; i < r->nblocks; i++) zr_aligned_free(r->blocks[i]);
+        // (the old blocks of the last reload are left: the host may still read the state)
+        free(r->heap_undo);
+        free(r->heap_log);
         free(r->blocks);
     #ifdef __linux__
         zr_ino_close(r);

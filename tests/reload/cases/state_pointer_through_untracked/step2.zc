@@ -1,0 +1,14 @@
+// A pointer reached through another pointer, to a type whose layout changed, in memory
+// std/mem.zc didn't allocate (calloc): the state points to a Holder, the same in both
+// versions, and the Holder to an Extra, whose layout changed. The Extra can't be moved, so
+// that version is not loaded, and the running one keeps going.
+import "std/io.zc"
+include <stdlib.h>
+struct Extra { c: i64; b: int; a: int; }
+struct Holder { extra: Extra*; }
+struct State { holder: Holder*; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    state.holder.extra.a = state.holder.extra.a + 100;
+    println(f"a {state.holder.extra.a} b {state.holder.extra.b} c {state.holder.extra.c}");
+}

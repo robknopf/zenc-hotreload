@@ -33,12 +33,13 @@ Each is explained, with what to do about it, in the section named.
   C files the module links and the headers they include wherever they are; a header
   outside the tree that only the module's own code includes is not watched. Outside Linux
   it scans, so a save can take up to 200 ms to be seen ("Using it").
-- **Refused, the old version keeps running:** the state holds a pointer to a type whose
-  layout changed; a function the host looked up changed signature; the host's block
-  changed type or outgrew its size; the module defines a type the host defines too,
-  differently ("What a reload refuses").
-- **Heap data** behind a pointer is never moved; only std's containers are
-  ("Other limits").
+- **Refused, the old version keeps running:** the state reaches, through any pointers, a
+  value of a type whose layout changed that std/mem.zc didn't allocate (`malloc`, an
+  arena, a C library), or holds such a pointer in a union; a function the host looked up
+  changed signature; the host's block changed type or outgrew its size; the module
+  defines a type the host defines too, differently ("What a reload refuses").
+- **The heap** is moved when std/mem.zc allocated it (`alloc<T>`, `alloc_n<T>`, every
+  std container): only the blocks the state reaches ("The heap").
 - **Not carried, left at zero:** a renamed field (dropped and added), a field changed to
   a type that isn't a number, an enum value whose variant is gone, bit-fields, unions and
   vector types that changed ("Values that are not carried").
@@ -235,14 +236,52 @@ to the new layout:
 - **Numbers converted** when a field's type changes from one numeric type to another
   (`int32_t` to `int64_t`, `float` to `double`, an integer to a float) [`state_converted`].
 
-- **std containers** whose element type changed: `Vec<T>`, `Stack<T>`, `Queue<T>`,
-  `Map<V>` and `Box<T>`, held by the state. Their elements are moved to the new layout
-  as above, into a new buffer of the same capacity, at the same places, and the
-  container keeps working [`vec_elements_moved`], [`containers_moved`]. The old buffer is
-  left as it was.
+- **The heap** the state reaches, as below: a std container's buffer [`vec_elements_moved`],
+  [`containers_moved`] is one of its blocks.
 
 All of that at once [`state_moved_deep`]. The host's block is moved in place, so the
 host's pointer to it stays valid.
+
+### The heap
+
+A module built with `--reload` tells the host of every block `std/mem.zc` allocates
+for it (`alloc<T>`, `zalloc<T>`, `alloc_n<T>`, `realloc_n<T>`, and so every std
+container's buffer), with its type, and of every one `dealloc<T>` frees
+(`std/reload_heap.zc`). When a type's layout changes, the reload moves the blocks the
+state reaches:
+
+- From the globals and the host's block, through every pointer (in fields, array
+  elements, enum payloads, containers' live elements), each block a pointer lands in is
+  reached, however far from the state it is [`state_pointer_through_unchanged`].
+- A block of a type whose layout changed is **rebuilt** in a new block, its elements
+  moved as in "Layout changes". Every pointer into it, wherever it is, is pointed at the
+  same element and the same field in the new block: to an element, into its middle, to
+  a field (by name), one past the end, or a `void*` [`heap_moved`]. A ring of pointers,
+  or a Node that points to itself, is moved once.
+- A block whose layout didn't change stays where it is; pointers in it are changed in
+  place.
+- Memory `std/mem.zc` didn't allocate is read, never written, as one value of the type
+  that points to it (on Linux and Windows; elsewhere its type is checked, as today). A
+  version is refused when a value of a type that changed is in such memory
+  [`state_pointer_through_untracked`], or such memory points into a block that moves
+  [`heap_untracked_holder`].
+- A pointer to a changed type held in a union is refused (which member holds isn't
+  known); a NULL one isn't a problem.
+
+The reload says what it did:
+
+```
+reload: moved the heap: 4 blocks to the new layout, 14 pointers to them: state.head->tag added
+```
+
+The old blocks are kept until the reload can't be undone (the next reload, or the
+version before being released), then freed. A crash in the new code puts the pointers
+and the table back, so the version before runs on the old blocks as they were
+[`crash_heap_moved`].
+
+Blocks the state doesn't reach aren't moved: a block reached later only through memory
+the Reloader doesn't scan (a block freed with `free()` instead of `dealloc<T>`, a pointer
+kept in a C library) keeps the layout it was allocated with.
 
 ### Around a reload
 
@@ -307,6 +346,9 @@ reload: version 2 crashed (SIGSEGV, a bad memory access); back to version 1. Wha
 - The host's block is kept as it is if the reload didn't change its type (what the
   frames that did run did to it stays); if it did, it goes back to what it was before
   that reload [`crash_state_changed`].
+- The heap the reload moved goes back: the pointers it changed hold what they held, and
+  the old blocks are the table's again; what the crashed version did to the new blocks
+  is gone with them [`crash_heap_moved`].
 - The crashed version stays loaded (something may point into it); its functions run the
   version before's, where the call means the same.
 - The next save that loads replaces it, as usual.
@@ -359,7 +401,9 @@ to use the edit, or undo it; the next save tries again. `refused()` counts these
 
 | Refused when | The message | Why | What to do |
 |---|---|---|---|
-| The state holds a pointer to a type whose layout changed [`state_pointer_to_changed`] | `this version is not loaded: state.node points to a Node, whose layout changed` | what the pointer points to is in the old layout, and how much of it there is isn't known | restart; or hold such things by value, or by index or handle |
+| The state reaches a value of a type whose layout changed that std/mem.zc didn't allocate [`state_pointer_to_changed`], [`state_pointer_through_untracked`] | `this version is not loaded: state.node points to a Node, whose layout changed, that std/mem.zc didn't allocate (alloc<T>), so it can't be moved` | how much of it there is isn't known, and nothing else may point to it | allocate it with `alloc<T>`; or hold it by value, or by index or handle |
+| Memory std/mem.zc didn't allocate points into a block that moves [`heap_untracked_holder`] | `state.holder->extra points into a Extra on the heap, whose layout changed, from memory std/mem.zc didn't allocate (alloc<T>), which the Reloader doesn't change` | the Reloader doesn't write memory it doesn't know | allocate the holder with `alloc<T>` too |
+| A union holds a pointer to a type whose layout changed [`union_pointer_to_changed`] | `state.r.node points to a Node, whose layout changed` | which member the union holds isn't known | restart |
 | A function the host looked up now takes or returns other types [`state_signature_changed`] | `reload_step now takes or returns other types, and the host calls it the old way` | the host would call it with the old arguments | restart (the host must change too) |
 | The host's block is now a different type | `the state is now a Game (it was a GameState)` | there's no field-by-field match between two types | restart |
 | The host's block's type grew past the block | `the state (GameState) no longer fits: N bytes, and the host's block is M` | moving it would write past the end | give `keep_state` a bigger block; restart |
@@ -368,9 +412,9 @@ to use the edit, or undo it; the next save tries again. `refused()` counts these
 | A type the host gave `require_same()` changed [`state_type_required`] | `T changed, so this version is not loaded: ...` | the host asked for it (`require_same` is a lower-level call; the checks above make it rarely needed) | restart |
 | The module doesn't build | `src/x.zc did not build` / `did not compile`, after the errors | | fix and save |
 
-A pointer to a type that *didn't* change is kept as it is, and so are pointers in types
-the state doesn't hold. A std container's buffer isn't such a pointer: it is moved (see
-"Layout changes").
+A pointer to a type that *didn't* change is kept as it is, unless it points into a block
+that moves. A block of the heap `std/mem.zc` allocated isn't refused: it is moved (see
+"The heap").
 
 ## What a reload doesn't handle
 
@@ -439,8 +483,8 @@ for that.
 
 - A crash is caught only in code called through `call()` or `call_with()`, and only what
   is listed above is undone.
-- Data reached only through pointers (heap objects) is never moved, only the pointers
-  checked; the std containers above are the exception.
+- Heap data is moved only when `std/mem.zc` allocated it and the state reaches it (see
+  "The heap").
 - Types are matched by their C name. Two structs of the same name under different `@cfg`
   are one entry (only one is compiled).
 - The host's types are compared with the module's by C name, at every build, the first
@@ -499,10 +543,9 @@ pending on` lets a breakpoint wait for the module. lldb reads the same interface
 
 - **Keep state in globals, or in one struct the host keeps.** Both survive, and follow
   layout changes.
-- **Hold things by value, in std containers, or by index or handle, not by pointer to a
-  type you'll edit.** A `Vec<Rock>` in the state moves when `Rock` changes; a game
-  engine whose objects are integer handles lets a game's state of handles move freely; a
-  `Rock*` stops the reload when `Rock` changes.
+- **Allocate with `alloc<T>` (or hold things by value, in std containers, or by index or
+  handle).** A `Rock*` from `alloc<Rock>()` moves when `Rock` changes, and so does a
+  `Vec<Rock>`; a `Rock*` from `malloc` stops the reload.
 - **Write the types of globals and statics** (`let speed: f32 = 3.0;`), so the host can
   keep them.
 - **Keep lambdas thin**: `fn(x: int) { on_hit(x); }` calls `on_hit` by name, which runs

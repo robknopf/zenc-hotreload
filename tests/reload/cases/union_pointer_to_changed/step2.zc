@@ -1,0 +1,18 @@
+// A union in the state holding a pointer to a type whose layout changed: which member the
+// union holds isn't known, so the pointer can't be moved. That version is not loaded, and
+// the running one keeps going.
+import "std/io.zc"
+import "std/mem.zc"
+struct Node { extra: i64; value: int; }
+union Ref { node: Node*; id: i64; }
+struct State { started: bool; r: Ref; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if !state.started {
+        state.started = true;
+        state.r.node = alloc<Node>();
+        state.r.node.value = 5;
+    }
+    state.r.node.value = state.r.node.value + 1;
+    println(f"version 2: value {state.r.node.value}");
+}

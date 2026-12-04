@@ -1,0 +1,24 @@
+// A crash in a version whose reload moved the heap: the state points to a Holder, the same
+// in each version, which points to an Extra, whose layout changes. After the crash the
+// version before runs again on the Extra as it was before that reload (what the crashed
+// version did to the new one is gone), and the Holder points to it again.
+import "std/io.zc"
+import "std/mem.zc"
+fn crash(at: int) -> int {
+    let p = (int*)(usize)at; // 0: a write to address 0
+    *p = 1;
+    return 0;
+}
+struct Extra { count: int; }
+struct Holder { extra: Extra*; }
+struct State { holder: Holder*; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.holder == NULL {
+        state.holder = alloc<Holder>();
+        state.holder.extra = alloc<Extra>();
+    }
+    state.holder.extra.count = state.holder.extra.count + 1;
+    println(f"version 1: count {state.holder.extra.count}");
+    
+}

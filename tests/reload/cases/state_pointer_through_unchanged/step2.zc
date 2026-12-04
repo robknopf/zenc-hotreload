@@ -1,0 +1,13 @@
+// A pointer reached through another pointer, to a type whose layout changed: the state
+// points to a Holder, the same in both versions, and the Holder to an Extra, whose layout
+// changed. Both from std/mem.zc, so the Extra is moved to the new layout and the Holder is
+// pointed at it, though nothing in the state points to an Extra itself.
+import "std/io.zc"
+import "std/mem.zc"
+struct Extra { c: i64; b: int; a: int; }
+struct Holder { extra: Extra*; }
+struct State { holder: Holder*; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    println(f"a {state.holder.extra.a} b {state.holder.extra.b} c {state.holder.extra.c}");
+}

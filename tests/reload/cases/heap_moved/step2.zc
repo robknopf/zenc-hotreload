@@ -1,0 +1,50 @@
+// A state on the heap, every block from std/mem.zc, whose Node type changes layout twice: a
+// ring of three Nodes, an array of four linked one to the next, pointers into the array (an
+// element, one past its end, a field, a void *), and an array of pointers to Nodes. Each
+// block of Nodes is rebuilt in the new layout and every pointer follows it.
+import "std/io.zc"
+import "std/mem.zc"
+struct Node { tag: i64; next: Node*; value: int; }
+struct State { started: bool; head: Node*; arr: Node*; n: usize; mid: Node*; end: Node*;
+               value_p: int*; any: void*; links: Node**; none: Node*; }
+fn check(state: State*, step: int) {
+    let h = state.head;
+    let ring: bool = h.value == 1 && h.next.value == 2 && h.next.next.value == 3 && h.next.next.next == h;
+    let arr = true;
+    for i in 0..4 {
+        if state.arr[i].value != 10 + i { arr = false; }
+        if i < 3 && state.arr[i].next != &state.arr[i + 1] { arr = false; }
+        if i == 3 && state.arr[i].next != NULL { arr = false; }
+    }
+    let inner: bool = state.mid == &state.arr[2] && state.end == state.arr + 4 &&
+                state.value_p == &state.arr[1].value && *state.value_p == 11 &&
+                state.any == (void*)&state.arr[3];
+    let links: bool = state.links[0] == h.next && state.links[1] == &state.arr[0] && state.none == NULL;
+    println(f"step {step}: ring {ring} array {arr} inner {inner} links {links}");
+}
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if !state.started {
+        state.started = true;
+        let a = alloc<Node>();
+        let b = alloc<Node>();
+        let c = alloc<Node>();
+        a.value = 1; b.value = 2; c.value = 3;
+        a.next = b; b.next = c; c.next = a;
+        state.head = a;
+        state.n = 4;
+        state.arr = alloc_n<Node>(4);
+        for i in 0..4 {
+            state.arr[i].value = 10 + i;
+            if i < 3 { state.arr[i].next = &state.arr[i + 1]; }
+        }
+        state.mid = &state.arr[2];
+        state.end = state.arr + 4;
+        state.value_p = &state.arr[1].value;
+        state.any = (void*)&state.arr[3];
+        state.links = alloc_n<Node*>(2);
+        state.links[0] = b;
+        state.links[1] = &state.arr[0];
+    }
+    check(state, 2);
+}

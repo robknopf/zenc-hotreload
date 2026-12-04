@@ -1,0 +1,20 @@
+// Memory std/mem.zc didn't allocate (calloc) holding a pointer into a block that moves: the
+// state points to a calloc'd Holder, the same in both versions, which points to an Extra
+// from alloc<T>, whose layout changes. The Reloader doesn't write memory it doesn't know, so
+// the Holder couldn't be pointed at the new Extra: that version is not loaded, and the
+// running one keeps going.
+import "std/io.zc"
+import "std/mem.zc"
+include <stdlib.h>
+struct Extra { count: int; }
+struct Holder { extra: Extra*; }
+struct State { holder: Holder*; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.holder == NULL {
+        state.holder = (Holder*)calloc(1, sizeof(Holder));
+        state.holder.extra = alloc<Extra>();
+    }
+    state.holder.extra.count = state.holder.extra.count + 1;
+    println(f"version 1: count {state.holder.extra.count}");
+}
