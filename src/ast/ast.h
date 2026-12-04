@@ -812,7 +812,7 @@ struct ASTNode
 
         struct
         {
-            int kind; // 0=type_name, 1=fields.
+            int kind; // 0=type_name, 1=fields, 2=c_type.
             Type *target_type;
         } reflection;
 

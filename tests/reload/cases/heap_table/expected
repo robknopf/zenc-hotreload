@@ -1,0 +1,17 @@
+--- step 1
+step 1: 20 nodes
+heap: 1 of Node size 16 count 1
+heap: 1 of Node size 16 count 32
+heap: 1 of Node* size 8 count 3
+heap: 1 of Pair__int32_t__NodePtr size 16 count 1
+heap: 1 of game_ship size 8 count 1
+heap: 1 of int32_t size 4 count 4000
+heap: 6 blocks, each found by its pointers
+--- step 2
+step 2: 20 nodes
+heap: 2 of Node size 16 count 1
+heap: 1 of Node size 16 count 32
+heap: 1 of Node* size 8 count 3
+heap: 1 of Pair__int32_t__NodePtr size 16 count 1
+heap: 1 of int32_t size 4 count 4000
+heap: 6 blocks, each found by its pointers

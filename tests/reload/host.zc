@@ -21,6 +21,11 @@
 // types (Reloader.print_changes()), then, for each type named in the file, whether
 // type_changed() says it changed.
 //
+// With a `print-heap` file, the host prints after each step the blocks the module has from
+// std/mem.zc, as the Reloader's table has them (std/reload_heap.zc): one line per type,
+// size and count of elements, with how many blocks; and whether each block is found by a
+// pointer to its start, into it and one past its end.
+//
 // The host gives its state block to the Reloader (keep_state), which moves its contents
 // when a reload changes its layout; the host never names the state's type. With a
 // `require-same` file, it passes the type named there to require_same(), so a version
@@ -56,8 +61,50 @@ raw {
         }
         printf("(%s is not in the manifest)\n", name);
     }
+
+    static int heap_line_order(const void *a, const void *b)
+    {
+        return strcmp(*(const char *const *)a, *(const char *const *)b);
+    }
+
+    // The table of the module's blocks: its lines sorted, as the addresses' order is not the
+    // same in every run.
+    static void print_heap(void)
+    {
+        size_t n = zr_heap_count();
+        char **lines = (char **)calloc(n + 1, sizeof(char *));
+        int found = 1;
+        for (size_t i = 0; i < n; i++)
+        {
+            const ZrHeapBlock *b = zr_heap_at(i);
+            size_t size = b->elem_size * b->count;
+            const char *base = (const char *)b->base;
+            lines[i] = (char *)malloc(256);
+            snprintf(lines[i], 256, "%s size %zu count %zu", b->type ? b->type : "(no type)", b->elem_size,
+                     b->count);
+            if (zr_heap_find(base) != b || zr_heap_block(base) != b) found = 0;
+            if (size > 1 && (zr_heap_find(base + size - 1) != b || zr_heap_block(base + 1))) found = 0;
+            // One past its end: this block, or one that starts there.
+            const ZrHeapBlock *end = zr_heap_find(base + size);
+            if (size > 0 && end != b && !(end && end->base == base + size)) found = 0;
+        }
+        qsort(lines, n, sizeof(char *), heap_line_order);
+        for (size_t i = 0; i < n;)
+        {
+            size_t same = 1;
+            while (i + same < n && !strcmp(lines[i], lines[i + same])) same++;
+            printf("heap: %zu of %s\n", same, lines[i]);
+            i += same;
+        }
+        int outside = 0;
+        if (zr_heap_find(&outside) || zr_heap_find(NULL)) found = 0;
+        printf("heap: %zu blocks, %s\n", n, found ? "each found by its pointers" : "NOT FOUND BY A POINTER");
+        for (size_t i = 0; i < n; i++) free(lines[i]);
+        free(lines);
+    }
 }
 extern fn print_type(manifest: const void*, name: const char*);
+extern fn print_heap();
 
 def STATE_BYTES = 65536;
 def MAX_STEPS = 64;
@@ -124,6 +171,10 @@ fn main(argc: int, argv: char**) -> int {
     let required: char[256];
     if read_word(case_dir, "require-same", required) { code.require_same(required); }
 
+    let heap_path: char[4096];
+    snprintf(heap_path, 4096, "%s/print-heap", case_dir);
+    let show_heap = exists(heap_path);
+
     let state = calloc(1, STATE_BYTES);
     code.keep_state(state, STATE_BYTES);
     let step: fn*(void*) = NULL;
@@ -159,6 +210,7 @@ fn main(argc: int, argv: char**) -> int {
             step = code.symbol("reload_step");
             if step != NULL && !code.call_with(step, state) { println("(skipped)"); }
         }
+        if show_heap { print_heap(); }
         n = n + 1;
     }
 

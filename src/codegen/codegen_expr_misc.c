@@ -212,6 +212,20 @@ void handle_reflection(ParserContext *ctx, ASTNode *node)
         EMIT(ctx, "\"%s\"", s);
         zfree(s);
     }
+    else if (node->reflection.kind == 2)
+    {
+        // The type as the reload manifest writes a field's: the two are compared.
+        char *s = manifest_type_spelling(ctx, t);
+        if (s)
+        {
+            EMIT(ctx, "\"%s\"", s);
+        }
+        else
+        {
+            EMIT(ctx, "((char*)0)");
+        }
+        zfree(s);
+    }
     else
     {
         if (t->kind != TYPE_STRUCT || !t->name)

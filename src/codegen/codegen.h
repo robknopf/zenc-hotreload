@@ -111,6 +111,12 @@ char *c_type_spelling(ParserContext *ctx, Type *t);
  */
 int has_c_spelling(Type *t);
 /**
+ * @brief A type as the reload manifest names the type of a field, and as `@c_type(T)` gives it:
+ *        its C spelling, or NULL when it has none (has_c_spelling). What an allocation records
+ *        (std/mem.zc) is found in the manifest by it.
+ */
+char *manifest_type_spelling(ParserContext *ctx, Type *t);
+/**
  * @brief The C name of the local `name` declared at `site` (its declaration's token): the one the
  *        typechecker gave it when it hides another (local_c_name_at), or its own (c_name).
  */

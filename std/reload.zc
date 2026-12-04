@@ -77,6 +77,8 @@
 
 include <libtcc.h>
 
+import "./reload_heap.zc"
+
 raw {
     #include <dirent.h>
     #include <stdarg.h>
@@ -1039,6 +1041,9 @@ raw {
         // (what zc's code for a module calls in the host: given, so a host not linked to
         // export its names, with -rdynamic or --export-all-symbols, has it too)
         if (!strcmp(name, "zr_tls_get")) return (void *)zr_tls_get;
+        if (!strcmp(name, "zr_heap_note")) return (void *)zr_heap_note;
+        if (!strcmp(name, "zr_heap_move")) return (void *)zr_heap_move;
+        if (!strcmp(name, "zr_heap_drop")) return (void *)zr_heap_drop;
     #ifdef _WIN32
         HMODULE mods[1024];
         DWORD need = 0;
@@ -3958,6 +3963,9 @@ raw {
         tcc_define_symbol(v->tcc, "_Thread_local", "");
         tcc_define_symbol(v->tcc, "__thread", "");
         tcc_add_symbol(v->tcc, "zr_tls_get", (const void *)zr_tls_get);
+        tcc_add_symbol(v->tcc, "zr_heap_note", (const void *)zr_heap_note);
+        tcc_add_symbol(v->tcc, "zr_heap_move", (const void *)zr_heap_move);
+        tcc_add_symbol(v->tcc, "zr_heap_drop", (const void *)zr_heap_drop);
         if (own) tcc_define_symbol(v->tcc, "ZC_RELOAD_OWN_GLOBALS", "1");
         else
             for (unsigned i = 0; i < r->nstore; i++)

@@ -156,15 +156,69 @@ fn _z_internal_free(ptr: void*) {
     }
 }
 
+// --- What a reload host is told ---
+// A module compiled with --reload tells its host of each block of a type it allocates and
+// frees here (std/reload_heap.zc), by the type's name in the reload manifest (`@c_type(T)`):
+// the Reloader can then move the block when the type's layout changes. Other builds do
+// nothing.
+
+@cfg(reload)
+extern fn zr_heap_note(base: void*, type_name: const char*, elem_size: usize, count: usize);
+@cfg(reload)
+extern fn zr_heap_move(was: void*, base: void*, type_name: const char*, elem_size: usize, count: usize);
+@cfg(reload)
+extern fn zr_heap_drop(base: void*);
+
+// `ptr`, a new block of `count` values of the type named.
+@cfg(reload)
+fn _z_internal_typed(ptr: void*, type_name: const char*, elem_size: usize, count: usize) -> void* {
+    zr_heap_note(ptr, type_name, elem_size, count);
+    return ptr;
+}
+
+@cfg(not(reload))
+fn _z_internal_typed(ptr: void*, type_name: const char*, elem_size: usize, count: usize) -> void* {
+    (void)type_name;
+    (void)elem_size;
+    (void)count;
+    return ptr;
+}
+
+// `ptr`, the block that was at `was`, now of `count` values.
+@cfg(reload)
+fn _z_internal_retyped(was: void*, ptr: void*, type_name: const char*, elem_size: usize, count: usize) -> void* {
+    zr_heap_move(was, ptr, type_name, elem_size, count);
+    return ptr;
+}
+
+@cfg(not(reload))
+fn _z_internal_retyped(was: void*, ptr: void*, type_name: const char*, elem_size: usize, count: usize) -> void* {
+    (void)was;
+    (void)type_name;
+    (void)elem_size;
+    (void)count;
+    return ptr;
+}
+
+@cfg(reload)
+fn _z_internal_untyped(ptr: void*) {
+    zr_heap_drop(ptr);
+}
+
+@cfg(not(reload))
+fn _z_internal_untyped(ptr: void*) {
+    (void)ptr;
+}
+
 // --- Public Generic API ---
 // These are NOT attribute-guarded to avoid compiler template bugs.
 
 fn alloc<T>() -> T* {
-    return (T*)_z_internal_alloc_bytes(sizeof(T));
+    return (T*)_z_internal_typed(_z_internal_alloc_bytes(sizeof(T)), @c_type(T), sizeof(T), 1);
 }
 
 fn zalloc<T>() -> T* {
-    return (T*)_z_internal_zalloc_bytes(sizeof(T));
+    return (T*)_z_internal_typed(_z_internal_zalloc_bytes(sizeof(T)), @c_type(T), sizeof(T), 1);
 }
 
 // NULL, as for memory that cannot be had, when `n` values of T do not fit in a usize.
@@ -172,17 +226,19 @@ fn alloc_n<T>(n: usize) -> T* {
     if (!_z_count_fits(n, sizeof(T))) {
         return NULL;
     }
-    return (T*)_z_internal_alloc_bytes(sizeof(T) * n);
+    return (T*)_z_internal_typed(_z_internal_alloc_bytes(sizeof(T) * n), @c_type(T), sizeof(T), n);
 }
 
 fn realloc_n<T>(ptr: T*, old_n: usize, new_n: usize) -> T* {
     if (!_z_count_fits(new_n, sizeof(T))) {
         return NULL;
     }
-    return (T*)_z_internal_realloc_bytes((void*)ptr, sizeof(T) * old_n, sizeof(T) * new_n);
+    let moved = _z_internal_realloc_bytes((void*)ptr, sizeof(T) * old_n, sizeof(T) * new_n);
+    return (T*)_z_internal_retyped((void*)ptr, moved, @c_type(T), sizeof(T), new_n);
 }
 
 fn dealloc<T>(ptr: T*) {
+    _z_internal_untyped((void*)ptr);
     _z_internal_free((void*)ptr);
 }
 

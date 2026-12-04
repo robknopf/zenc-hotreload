@@ -94,10 +94,14 @@ int has_c_spelling(Type *t)
     return t && (t->c_typedef_name || (t->kind != TYPE_UNKNOWN && t->kind != TYPE_U0));
 }
 
+char *manifest_type_spelling(ParserContext *ctx, Type *t)
+{
+    return has_c_spelling(t) ? c_type_spelling(ctx, t) : NULL;
+}
+
 char *node_c_type(ParserContext *ctx, ASTNode *node)
 {
-    Type *t = node ? node->type_info : NULL;
-    return has_c_spelling(t) ? c_type_spelling(ctx, t) : NULL;
+    return manifest_type_spelling(ctx, node ? node->type_info : NULL);
 }
 
 int is_fixed_size_array(Type *t)

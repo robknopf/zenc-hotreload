@@ -352,6 +352,10 @@ int main(int argc, char **argv)
             // A module for a reload host, which compiles it with libtcc: tcc's C unless --cc
             // says otherwise.
             cfg->reload_mode = 1;
+            // `@cfg(reload)`: what a module does only under a reload host (std/mem.zc tells
+            // the host what it allocates).
+            zvec_push_Str(&cfg->cfg_defines, xstrdup("reload"));
+            zvec_push_Str(&cfg->cfg_defines, xstrdup("ZC_RELOAD"));
             // (the default compiler: "gcc", "gcc.exe" on Windows)
             if (!cfg->cc[0] || strcmp(cfg->cc, "gcc") == 0 || strcmp(cfg->cc, "gcc.exe") == 0)
             {

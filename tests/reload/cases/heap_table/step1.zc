@@ -1,0 +1,32 @@
+// What the module allocates with std/mem.zc is in the host's table of its blocks, each by
+// its type as the manifest names a field's: a struct, a pointer, a number, a @link_name
+// struct by its C name, a generic struct by its instance, and a Vec's buffer by its
+// element. realloc_n keeps one block, dealloc takes it out, and the table is the same one
+// for the next version.
+import "std/mem.zc"
+import "std/vec.zc"
+import "std/io.zc"
+struct Node { v: int; next: Node*; }
+@link_name("game_ship")
+struct Ship { x: f32; y: f32; }
+struct Pair<A, B> { a: A; b: B; }
+struct State { started: bool; head: Node*; links: Node**; ship: Ship*; pair: Pair<int, Node*>*;
+               nums: i32*; nodes: Vec<Node>; gone: Node*; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if !state.started {
+        state.started = true;
+        state.head = alloc<Node>();
+        state.links = alloc_n<Node*>(3);
+        state.ship = zalloc<Ship>();
+        state.pair = alloc<Pair<int, Node*>>();
+        state.nums = alloc_n<i32>(4);
+        state.nums = realloc_n<i32>(state.nums, 4, 4000);
+        state.nodes = Vec<Node>::new();
+        for i in 0..20 { state.nodes.push(Node { v: i, next: NULL }); }
+        state.gone = alloc<Node>();
+        dealloc<Node>(state.gone);
+        state.gone = NULL;
+    }
+    println(f"step 1: {state.nodes.len} nodes");
+}

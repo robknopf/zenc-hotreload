@@ -1237,7 +1237,7 @@ ASTNode *parse_typeof_expr(ParserContext *ctx, Lexer *l)
     return parse_size_or_typeof(ctx, l, t, 1);
 }
 
-// Parse intrinsic expression: @type_name(T), @fields(T)
+// Parse intrinsic expression: @type_name(T), @fields(T), @c_type(T)
 ASTNode *parse_intrinsic(ParserContext *ctx, Lexer *l)
 {
     Token ident = lexer_next(l);
@@ -1254,6 +1254,10 @@ ASTNode *parse_intrinsic(ParserContext *ctx, Lexer *l)
     else if (strncmp(ident.start, "fields", 6) == 0 && ident.len == 6)
     {
         kind = 1;
+    }
+    else if (strncmp(ident.start, "c_type", 6) == 0 && ident.len == 6)
+    {
+        kind = 2;
     }
     else
     {
@@ -1281,6 +1285,6 @@ ASTNode *parse_intrinsic(ParserContext *ctx, Lexer *l)
     ASTNode *node = ast_create(NODE_REFLECTION);
     node->reflection.kind = kind;
     node->reflection.target_type = target;
-    node->type_info = (kind == 0) ? type_new(TYPE_STRING) : type_new_ptr(type_new(TYPE_VOID));
+    node->type_info = (kind == 1) ? type_new_ptr(type_new(TYPE_VOID)) : type_new(TYPE_STRING);
     return node;
 }

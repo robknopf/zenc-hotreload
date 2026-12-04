@@ -966,8 +966,7 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
                 EMIT(ctx, "    {");
                 emit_manifest_string(ctx, f->field.name);
                 EMIT(ctx, ", ");
-                char *field_type =
-                    has_c_spelling(f->type_info) ? c_type_spelling(ctx, f->type_info) : NULL;
+                char *field_type = manifest_type_spelling(ctx, f->type_info);
                 emit_manifest_string(ctx, field_type);
                 zfree(field_type);
                 if (f->field.bit_width > 0)

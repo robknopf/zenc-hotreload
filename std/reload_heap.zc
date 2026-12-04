@@ -1,0 +1,258 @@
+// What a reloaded module has allocated, and as what type: the table the Reloader moves the
+// heap by when a type's layout changes (see std/reload.zc).
+//
+// A module compiled with --reload tells the host of each block std/mem.zc gives it
+// (alloc<T>, zalloc<T>, alloc_n<T>, realloc_n<T>, and so every std container's buffer) and of
+// each one it frees with dealloc<T>: its address, the size and count of its elements, and
+// their type as the manifest names the type of a field (`@c_type(T)`: "Node", "Node*",
+// "int32_t"). The table is the host's: it outlives every version of the module, and keeps
+// its own copy of each type's name.
+//
+// It knows nothing of memory had another way (malloc, an arena, a C library), and a block
+// freed with free() stays in it: an entry is to be read only for a pointer found in live
+// state.
+
+raw {
+    #include <pthread.h>
+    #include <stdint.h>
+    #include <stdlib.h>
+    #include <string.h>
+
+    #ifndef ZR_HEAP_DEFINED
+    #define ZR_HEAP_DEFINED
+
+    // One block. `type` is the table's own copy, the same pointer for every block of a type.
+    typedef struct
+    {
+        void *base;
+        size_t elem_size;
+        size_t count;
+        const char *type;
+    } ZrHeapBlock;
+
+    // The module's side (std/mem.zc calls these; a version finds them by name).
+    void zr_heap_note(void *base, const char *type, size_t elem_size, size_t count);
+    void zr_heap_move(void *was, void *base, const char *type, size_t elem_size, size_t count);
+    void zr_heap_drop(void *base);
+    // The mover's side. The blocks are read with the module's threads idle: what find() and
+    // at() return holds until the next note, move or drop.
+    size_t zr_heap_count(void);
+    const ZrHeapBlock *zr_heap_at(size_t i);
+    const ZrHeapBlock *zr_heap_find(const void *p);
+    const ZrHeapBlock *zr_heap_block(const void *base);
+
+    static pthread_mutex_t zr_heap_lock = PTHREAD_MUTEX_INITIALIZER;
+    // The blocks by address: open addressing, a slot with base 0 empty, ZR_HEAP_GONE one whose
+    // block was dropped (a search goes on past it).
+    #define ZR_HEAP_GONE ((void *)(uintptr_t)1)
+    static ZrHeapBlock *zr_heap_slots;
+    static size_t zr_heap_cap;  // a power of two, or 0
+    static size_t zr_heap_live; // blocks
+    static size_t zr_heap_used; // slots not empty: blocks and dropped ones
+    // The same blocks in address order, for find() and at(): made when one is asked for and
+    // the table changed since.
+    static ZrHeapBlock *zr_heap_sorted;
+    static size_t zr_heap_nsorted;
+    static int zr_heap_stale = 1;
+    // The names of the types, each kept once.
+    static char **zr_heap_types;
+    static size_t zr_heap_ntypes;
+
+    static size_t zr_heap_hash(const void *p)
+    {
+        uint64_t x = (uint64_t)(uintptr_t)p;
+        x ^= x >> 33;
+        x *= 0xff51afd7ed558ccdULL;
+        x ^= x >> 33;
+        return (size_t)x;
+    }
+
+    static const char *zr_heap_type(const char *type)
+    {
+        if (!type) return NULL;
+        for (size_t i = 0; i < zr_heap_ntypes; i++)
+            if (!strcmp(zr_heap_types[i], type)) return zr_heap_types[i];
+        if (zr_heap_ntypes % 16 == 0)
+        {
+            // (room for 16 more)
+            char **grown = (char **)realloc(zr_heap_types, (zr_heap_ntypes + 16) * sizeof(char *));
+            if (!grown) return NULL;
+            zr_heap_types = grown;
+        }
+        size_t n = strlen(type) + 1;
+        char *copy = (char *)malloc(n);
+        if (!copy) return NULL;
+        memcpy(copy, type, n);
+        zr_heap_types[zr_heap_ntypes++] = copy;
+        return copy;
+    }
+
+    // The slot of `base`, or NULL.
+    static ZrHeapBlock *zr_heap_slot(const void *base)
+    {
+        if (!zr_heap_cap) return NULL;
+        for (size_t i = zr_heap_hash(base) & (zr_heap_cap - 1);; i = (i + 1) & (zr_heap_cap - 1))
+        {
+            ZrHeapBlock *s = &zr_heap_slots[i];
+            if (!s->base) return NULL;
+            if (s->base == base) return s;
+        }
+    }
+
+    static void zr_heap_put(ZrHeapBlock *slots, size_t cap, const ZrHeapBlock *b)
+    {
+        size_t i = zr_heap_hash(b->base) & (cap - 1);
+        while (slots[i].base) i = (i + 1) & (cap - 1);
+        slots[i] = *b;
+    }
+
+    // Room for one more block: the table is kept under two thirds full. 0 when there is no
+    // memory for it (the block is then not in the table, as one had with malloc is not).
+    static int zr_heap_room(void)
+    {
+        if (zr_heap_cap && (zr_heap_used + 1) * 3 <= zr_heap_cap * 2) return 1;
+        size_t cap = zr_heap_cap ? zr_heap_cap : 256;
+        while ((zr_heap_live + 1) * 3 > cap) cap *= 2; // (the dropped ones are left behind)
+        ZrHeapBlock *slots = (ZrHeapBlock *)calloc(cap, sizeof(ZrHeapBlock));
+        if (!slots) return 0;
+        for (size_t i = 0; i < zr_heap_cap; i++)
+            if (zr_heap_slots[i].base && zr_heap_slots[i].base != ZR_HEAP_GONE)
+                zr_heap_put(slots, cap, &zr_heap_slots[i]);
+        free(zr_heap_slots);
+        zr_heap_slots = slots;
+        zr_heap_cap = cap;
+        zr_heap_used = zr_heap_live;
+        return 1;
+    }
+
+    static void zr_heap_note_locked(void *base, const char *type, size_t elem_size, size_t count)
+    {
+        ZrHeapBlock b = {base, elem_size, count, zr_heap_type(type)};
+        ZrHeapBlock *s = zr_heap_slot(base);
+        zr_heap_stale = 1;
+        if (s)
+        {
+            // The address of a block freed with free(), given out again.
+            *s = b;
+            return;
+        }
+        if (!zr_heap_room()) return;
+        zr_heap_put(zr_heap_slots, zr_heap_cap, &b);
+        zr_heap_live++;
+        zr_heap_used++;
+    }
+
+    static void zr_heap_drop_locked(void *base)
+    {
+        ZrHeapBlock *s = zr_heap_slot(base);
+        if (!s) return;
+        s->base = ZR_HEAP_GONE;
+        zr_heap_live--;
+        zr_heap_stale = 1;
+    }
+
+    void zr_heap_note(void *base, const char *type, size_t elem_size, size_t count)
+    {
+        if (!base || base == ZR_HEAP_GONE) return;
+        pthread_mutex_lock(&zr_heap_lock);
+        zr_heap_note_locked(base, type, elem_size, count);
+        pthread_mutex_unlock(&zr_heap_lock);
+    }
+
+    // The block at `was` is now at `base` (realloc_n; the mover, of a block it made anew),
+    // with these elements. Nothing changes when `base` is NULL: the block was not moved.
+    void zr_heap_move(void *was, void *base, const char *type, size_t elem_size, size_t count)
+    {
+        if (!base || base == ZR_HEAP_GONE) return;
+        pthread_mutex_lock(&zr_heap_lock);
+        if (was && was != base) zr_heap_drop_locked(was);
+        zr_heap_note_locked(base, type, elem_size, count);
+        pthread_mutex_unlock(&zr_heap_lock);
+    }
+
+    void zr_heap_drop(void *base)
+    {
+        if (!base) return;
+        pthread_mutex_lock(&zr_heap_lock);
+        zr_heap_drop_locked(base);
+        pthread_mutex_unlock(&zr_heap_lock);
+    }
+
+    static int zr_heap_by_base(const void *a, const void *b)
+    {
+        uintptr_t x = (uintptr_t)((const ZrHeapBlock *)a)->base;
+        uintptr_t y = (uintptr_t)((const ZrHeapBlock *)b)->base;
+        return x < y ? -1 : x > y;
+    }
+
+    // The blocks in address order, as of now. (Under the lock.)
+    static void zr_heap_sort(void)
+    {
+        if (!zr_heap_stale) return;
+        ZrHeapBlock *sorted = (ZrHeapBlock *)realloc(zr_heap_sorted, (zr_heap_live + 1) * sizeof(ZrHeapBlock));
+        if (!sorted)
+        {
+            zr_heap_nsorted = 0; // nothing is found: what points to a changed type is refused
+            return;
+        }
+        size_t n = 0;
+        for (size_t i = 0; i < zr_heap_cap; i++)
+            if (zr_heap_slots[i].base && zr_heap_slots[i].base != ZR_HEAP_GONE) sorted[n++] = zr_heap_slots[i];
+        qsort(sorted, n, sizeof(ZrHeapBlock), zr_heap_by_base);
+        zr_heap_sorted = sorted;
+        zr_heap_nsorted = n;
+        zr_heap_stale = 0;
+    }
+
+    size_t zr_heap_count(void)
+    {
+        pthread_mutex_lock(&zr_heap_lock);
+        zr_heap_sort();
+        size_t n = zr_heap_nsorted;
+        pthread_mutex_unlock(&zr_heap_lock);
+        return n;
+    }
+
+    // The i-th block in address order.
+    const ZrHeapBlock *zr_heap_at(size_t i)
+    {
+        pthread_mutex_lock(&zr_heap_lock);
+        zr_heap_sort();
+        const ZrHeapBlock *b = i < zr_heap_nsorted ? &zr_heap_sorted[i] : NULL;
+        pthread_mutex_unlock(&zr_heap_lock);
+        return b;
+    }
+
+    // The block `p` points into: at its start, inside it, or one past its end (where a
+    // pointer that walked its elements stops). One that starts at `p` is preferred to one
+    // that ends there. NULL when `p` is in no block of the table.
+    const ZrHeapBlock *zr_heap_find(const void *p)
+    {
+        const ZrHeapBlock *found = NULL;
+        pthread_mutex_lock(&zr_heap_lock);
+        zr_heap_sort();
+        // The last block that starts at or before p.
+        size_t lo = 0, hi = zr_heap_nsorted;
+        while (lo < hi)
+        {
+            size_t mid = lo + (hi - lo) / 2;
+            if ((uintptr_t)zr_heap_sorted[mid].base <= (uintptr_t)p) lo = mid + 1;
+            else hi = mid;
+        }
+        if (lo > 0)
+        {
+            const ZrHeapBlock *b = &zr_heap_sorted[lo - 1];
+            if ((uintptr_t)p - (uintptr_t)b->base <= b->elem_size * b->count) found = b;
+        }
+        pthread_mutex_unlock(&zr_heap_lock);
+        return found;
+    }
+
+    // The block that starts at `base`, or NULL.
+    const ZrHeapBlock *zr_heap_block(const void *base)
+    {
+        const ZrHeapBlock *b = zr_heap_find(base);
+        return b && b->base == base ? b : NULL;
+    }
+    #endif
+}
