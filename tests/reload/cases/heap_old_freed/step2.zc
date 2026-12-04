@@ -1,0 +1,12 @@
+// keep_old_heap(0) (from this case's env): the old blocks of each reload are freed as soon
+// as it can't be undone, without a word, and nothing kept is said.
+import "std/io.zc"
+import "std/mem.zc"
+struct Extra { pad: i64; count: int; }
+struct State { extra: Extra*; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.extra == NULL { state.extra = alloc<Extra>(); }
+    state.extra.count = state.extra.count + 1;
+    println(f"version 2: count {state.extra.count}");
+}

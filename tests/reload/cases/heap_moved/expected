@@ -3,10 +3,10 @@ step 1: ring true array true inner true links true
 --- step 2
 reload: changes in version 2:
 reload:   Node: size 16 -> 24 bytes, tag added at byte 0, value moved from byte 0 to 16
-reload: moved the heap: 4 blocks to the new layout, 14 pointers to them: state.head->tag added
+reload: moved the heap: 4 blocks to the new layout, 14 pointers to them, keeping 112 bytes of old blocks (112 bytes in all): state.head->tag added
 step 2: ring true array true inner true links true
 --- step 3
 reload: changes in version 3:
 reload:   Node: next moved from byte 8 to 0, extra added at byte 8, value moved from byte 16 to 20, tag removed
-reload: moved the heap: 4 blocks to the new layout, 14 pointers to them: state.head->extra added, state.head->tag dropped
+reload: moved the heap: 4 blocks to the new layout, 14 pointers to them, keeping 168 bytes of old blocks (280 bytes in all): state.head->extra added, state.head->tag dropped
 step 3: ring true array true inner true links true

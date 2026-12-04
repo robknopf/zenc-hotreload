@@ -1,0 +1,20 @@
+// Old heap blocks past the keep_old_heap limit (1 byte, from this case's env): each reload
+// that changes Extra's layout leaves the old Extra. The next one frees it, past the limit,
+// and says so once; the old Extra of the latest reload is kept all the same, to undo it, so
+// that a crash in version 3 goes back to version 2 with its Extra as it was.
+import "std/io.zc"
+import "std/mem.zc"
+fn crash(at: int) -> int {
+    let p = (int*)(usize)at; // 0: a write to address 0
+    *p = 1;
+    return 0;
+}
+struct Extra { pad: i64; more: i64; count: int; }
+struct State { extra: Extra*; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.extra == NULL { state.extra = alloc<Extra>(); }
+    state.extra.count = state.extra.count + 1;
+    println(f"version 3: count {state.extra.count}");
+    crash(0);
+}

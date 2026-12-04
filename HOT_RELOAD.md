@@ -261,12 +261,13 @@ state reaches:
 - A block whose layout didn't change stays where it is; pointers in it are changed in
   place.
 - Memory `std/mem.zc` didn't allocate is read, never written, as one value of the type
-  that points to it (on Linux and Windows; elsewhere its type is checked, as today). A
-  version is refused when a value of a type that changed is in such memory
-  [`state_pointer_through_untracked`], or such memory points into a block that moves
-  [`heap_untracked_holder`].
-- A pointer to a changed type held in a union is refused (which member holds isn't
-  known); a NULL one isn't a problem.
+  that points to it. A version is refused when a value of a type that changed is in such
+  memory [`state_pointer_through_untracked`], or such memory points into a block that
+  moves [`heap_untracked_holder`]. Where it can't be read (outside Linux and Windows, or
+  where the system forbids it), its type is followed instead, through pointers, and any
+  type that changed it can lead to refuses the version.
+- A union is followed the same way, by its members' types (which member it holds isn't
+  known) [`union_pointer_to_changed`]. A NULL pointer is never a problem.
 
 The reload says what it did:
 
@@ -274,14 +275,35 @@ The reload says what it did:
 reload: moved the heap: 4 blocks to the new layout, 14 pointers to them: state.head->tag added
 ```
 
-The old blocks are kept until the reload can't be undone (the next reload, or the
-version before being released), then freed. A crash in the new code puts the pointers
-and the table back, so the version before runs on the old blocks as they were
-[`crash_heap_moved`].
+A crash in the new code puts the pointers and the table back, so the version before runs
+on the old blocks as they were [`crash_heap_moved`].
+
+**Pointers the Reloader can't see aren't moved:** a pointer the host keeps in its own
+variables (other than `keep_state`'s block), a `@thread_local` static, what a closure
+captured, a pointer handed to a C library (as a callback's user data, say). Each still
+points at the old block, in the old layout. Register such pointers again in an
+`@after_reload` function, from the state, which has been moved.
+
+So that such a pointer reads old data rather than freed memory, the old blocks are kept
+after the reload can't be undone any more: each reload's, up to `keep_old_heap(bytes)`
+in all (256 MB by default, or `ZC_RELOAD_KEEP_OLD_HEAP` in the environment). Past that,
+the oldest reload's are freed first, and the first time that happens the reload says so:
+
+```
+reload: freed 4 bytes of old heap blocks (over the keep_old_heap limit of 1 byte): a pointer to them that the Reloader couldn't see (the host's, a C library's, a thread-local's) is now invalid
+```
+
+The latest reload's are never freed early: they are what a crash goes back to
+[`heap_old_capped`]. With `keep_old_heap(0)` each reload's old blocks are freed as soon as
+it can't be undone, and nothing is said [`heap_old_freed`]. "moved the heap" says how much
+is kept: `keeping 16 bytes of old blocks (16 bytes in all)`.
 
 Blocks the state doesn't reach aren't moved: a block reached later only through memory
-the Reloader doesn't scan (a block freed with `free()` instead of `dealloc<T>`, a pointer
-kept in a C library) keeps the layout it was allocated with.
+the Reloader doesn't scan (a pointer kept in a C library) keeps the layout it was
+allocated with. A block freed with `free()` rather than `dealloc<T>` is still in the
+table: a pointer the state keeps to it reaches it as a block. Where it can be told that
+the allocator gave the memory back to the system, a changed block refuses the version
+rather than being read [`heap_block_gone`].
 
 ### Around a reload
 
@@ -403,7 +425,7 @@ to use the edit, or undo it; the next save tries again. `refused()` counts these
 |---|---|---|---|
 | The state reaches a value of a type whose layout changed that std/mem.zc didn't allocate [`state_pointer_to_changed`], [`state_pointer_through_untracked`] | `this version is not loaded: state.node points to a Node, whose layout changed, that std/mem.zc didn't allocate (alloc<T>), so it can't be moved` | how much of it there is isn't known, and nothing else may point to it | allocate it with `alloc<T>`; or hold it by value, or by index or handle |
 | Memory std/mem.zc didn't allocate points into a block that moves [`heap_untracked_holder`] | `state.holder->extra points into a Extra on the heap, whose layout changed, from memory std/mem.zc didn't allocate (alloc<T>), which the Reloader doesn't change` | the Reloader doesn't write memory it doesn't know | allocate the holder with `alloc<T>` too |
-| A union holds a pointer to a type whose layout changed [`union_pointer_to_changed`] | `state.r.node points to a Node, whose layout changed` | which member the union holds isn't known | restart |
+| A union holds a pointer that can lead to a type whose layout changed [`union_pointer_to_changed`] | `state.r.node points to a Node, whose layout changed, where the Reloader can't follow it` | which member the union holds isn't known | restart |
 | A function the host looked up now takes or returns other types [`state_signature_changed`] | `reload_step now takes or returns other types, and the host calls it the old way` | the host would call it with the old arguments | restart (the host must change too) |
 | The host's block is now a different type | `the state is now a Game (it was a GameState)` | there's no field-by-field match between two types | restart |
 | The host's block's type grew past the block | `the state (GameState) no longer fits: N bytes, and the host's block is M` | moving it would write past the end | give `keep_state` a bigger block; restart |
@@ -634,6 +656,7 @@ pending on` lets a breakpoint wait for the module. lldb reads the same interface
 | `set_zc(path)`, `set_zc_flags(flags)`, `set_source(source)`, `watch(dir)`, `add_include(dir)` | where things are |
 | `set_tcc_dir(dir)` | tcc's directory (its headers and runtime), for a libtcc other than zc's that doesn't find it; or `ZC_TCC_DIR` in the environment |
 | `keep_old(bool)` | keep the version replaced loaded, for a crash to go back to (the default); or release it too |
+| `keep_old_heap(bytes)` | the bytes of old heap blocks kept after a reload moves them (default 256 MB, or `ZC_RELOAD_KEEP_OLD_HEAP`); 0 frees them as soon as the reload can't be undone ("The heap") |
 | `verbose(bool)` | print a line for each reload and what it changed (the default) |
 | `keep_state(ptr, size)` | the block the host passes to the module's functions |
 | `require_same(type)` | refuse a version that changes `type` |

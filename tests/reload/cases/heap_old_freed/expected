@@ -1,0 +1,12 @@
+--- step 1
+version 1: count 1
+--- step 2
+reload: changes in version 2:
+reload:   Extra: size 4 -> 16 bytes, alignment 4 -> 8, pad added at byte 0, count moved from byte 0 to 8
+reload: moved the heap: 1 block to the new layout, 1 pointer to it: state.extra->pad added
+version 2: count 2
+--- step 3
+reload: changes in version 3:
+reload:   Extra: size 16 -> 24 bytes, more added at byte 8, count moved from byte 8 to 16
+reload: moved the heap: 1 block to the new layout, 1 pointer to it: state.extra->more added
+version 3: count 3

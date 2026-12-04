@@ -1,0 +1,33 @@
+// A block in the table whose memory isn't there, as when one is freed with free() rather
+// than dealloc<T> and the allocator gives it back to the system: here, pages reserved with
+// no access (so nothing else is ever put at the address) and told to the table as Extras.
+// The state points to it and Extra's layout changes, so the reload would read it: the
+// Reloader finds it can't, and refuses that version rather than faulting.
+import "std/io.zc"
+import "std/mem.zc"
+raw {
+    #ifdef _WIN32
+    #include <windows.h>
+    static void *gone_pages(void) { return VirtualAlloc(NULL, 65536, MEM_RESERVE, PAGE_NOACCESS); }
+    #else
+    #include <sys/mman.h>
+    static void *gone_pages(void)
+    {
+        void *p = mmap(NULL, 65536, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        return p == MAP_FAILED ? NULL : p;
+    }
+    #endif
+}
+extern fn gone_pages() -> void*;
+struct Extra { count: int; }
+struct State { started: bool; gone: Extra*; count: int; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if !state.started {
+        state.started = true;
+        state.gone = (Extra*)gone_pages();
+        zr_heap_note((void*)state.gone, "Extra", sizeof(Extra), 65536 / sizeof(Extra));
+    }
+    state.count = state.count + 1;
+    println(f"version 1: count {state.count}");
+}
