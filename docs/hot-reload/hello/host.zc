@@ -1,0 +1,16 @@
+// The host: it keeps running, and reloads game.zc each time the file is saved.
+import "std/reload.zc"
+import "std/time.zc"
+
+fn main() -> int {
+    let code = Reloader::new("game.zc", "game.reload.c");
+    code.build();
+    let frame: fn*() = code.symbol("game_frame");
+    while true {
+        // between frames, when none of game.zc's code is running
+        if code.poll() { frame = code.symbol("game_frame"); }
+        if frame != NULL && !code.call(frame) { frame = code.symbol("game_frame"); }
+        Time::sleep_ms(500);
+    }
+    return 0;
+}

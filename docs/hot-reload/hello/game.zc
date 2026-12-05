@@ -1,0 +1,10 @@
+// The module: edit and save this file while the host runs.
+import "std/io.zc"
+
+let frames: int = 0;
+
+@link_name("game_frame")
+fn game_frame() {
+    frames = frames + 1;
+    println(f"frame {frames}: hello");
+}
