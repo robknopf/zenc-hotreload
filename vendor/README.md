@@ -6,7 +6,7 @@ are for this project's code, leave it alone; it builds with its own build.
 
 | Directory | What | Release | Licence |
 |---|---|---|---|
-| `tinycc/` | Tiny C Compiler: its sources, `include/`, `lib/` and `win32/` (all but `tests/` and `examples/`) | mob branch at [e9e9e7f](https://repo.or.cz/tinycc.git/commit/e9e9e7f6236895a32c5e905aada486bab6671e95), 2026-11-23 (no release since 0.9.27); three changes, below | LGPL 2.1 (`tinycc/COPYING`; `tinycc/RELICENSING`) |
+| `tinycc/` | Tiny C Compiler: its sources, `include/`, `lib/` and `win32/` (all but `tests/` and `examples/`) | mob branch at [e9e9e7f](https://repo.or.cz/tinycc.git/commit/e9e9e7f6236895a32c5e905aada486bab6671e95), 2026-11-23 (no release since 0.9.27); four changes, below | LGPL 2.1 (`tinycc/COPYING`; `tinycc/RELICENSING`) |
 
 ## tinycc
 
@@ -25,11 +25,16 @@ compiled by. libtcc is static on every OS (on Windows too, where tinycc's defaul
 DLL). x86-64 Linux and Windows; elsewhere zc uses a libtcc of the system's, as before.
 
 `zc_tcc.h` is zc's (the Reloader, finding it beside `libtcc.h`, asks zc for tcc's
-directory). Two changes to tinycc. In `tcc.h`, built by gcc for 64-bit Windows, `setjmp`
+directory). Four changes to tinycc. In `tcc.h`, built by gcc for 64-bit Windows, `setjmp`
 gives the C runtime no frame to unwind to: libtcc's errors return by longjmp, and MinGW's,
 unwinding (RtlUnwind), crashed from a libtcc linked into a program. And
 `win32/lib/kernel32.def` lists, at its end, kernel32's SRW locks and condition variables
-(Vista's), which std/sync.zc uses on Windows and tinycc's list predates.
+(Vista's), which std/sync.zc uses on Windows and tinycc's list predates. And two in `tccdbg.c`, to the DWARF a debugger reads
+of a module tcc compiled: a const-qualified type gets its `DW_TAG_const_type` (tinycc
+dropped every qualifier, so `const char *` read as `char *`), and a static local is
+described in its function's scope (tinycc wrote it at the compile unit's level, where two
+functions' statics of one name collide). They are the `dwarf-types` commits 5211807 and
+41dc19c, not sent to tinycc yet.
 
 LGPL 2.1: zc and the programs that link libtcc (development builds that reload: release
 builds don't) are linked with it statically; whoever distributes one must let its users

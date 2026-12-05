@@ -121,6 +121,7 @@ static const struct {
 #define	DWARF_ABBREV_SUBROUTINE_TYPE		24
 #define	DWARF_ABBREV_SUBROUTINE_EMPTY_TYPE	25
 #define	DWARF_ABBREV_FORMAL_PARAMETER2		26
+#define DWARF_ABBREV_CONST_TYPE                 27
 
 /* all entries should have been generated with dwarf_uleb128 except
    has_children. All values are currently below 128 so this currently
@@ -298,6 +299,9 @@ static const unsigned char dwarf_abbrev_init[] = {
           DW_AT_type, DW_FORM_ref4,
           0, 0,
     DWARF_ABBREV_FORMAL_PARAMETER2, DW_TAG_formal_parameter, 0,
+          DW_AT_type, DW_FORM_ref4,
+          0, 0,
+    DWARF_ABBREV_CONST_TYPE, DW_TAG_const_type, 0,
           DW_AT_type, DW_FORM_ref4,
           0, 0,
   0
@@ -2069,6 +2073,21 @@ static int tcc_get_dwarf_info(TCCState *s1, Sym *s)
     t = s;
     for (;;) {
         type = remove_type_info (t->type.t);
+        if ((t->type.t & VT_CONSTANT) && (type & VT_BTYPE) != VT_FUNC) {
+            /* a const DIE in front of this level's, pointing at it */
+            i = dwarf_info_section->data_offset;
+            if (retval == debug_type)
+                retval = i;
+            dwarf_data1(dwarf_info_section, DWARF_ABBREV_CONST_TYPE);
+            if (last_pos != -1) {
+                tcc_debug_check_forw(s1, e, last_pos);
+                write32le(dwarf_info_section->data + last_pos,
+                          i - dwarf_info.start);
+            }
+            last_pos = dwarf_info_section->data_offset;
+            e = t;
+            dwarf_data4(dwarf_info_section, 0);
+        }
         if (type == VT_PTR) {
 	    i = dwarf_info_section->data_offset;
 	    if (retval == debug_type)
@@ -2220,7 +2239,9 @@ static void tcc_debug_finish (TCCState *s1, struct _debug_info *cur)
                     dwarf_data1(dwarf_info_section, PTR_SIZE + 1);
                     dwarf_data1(dwarf_info_section, DW_OP_addr);
 		    if (s->type == N_STSYM)
-		        dwarf_reloc(dwarf_info_section, section_sym, R_DATA_PTR);
+                        dwarf_reloc(dwarf_info_section,
+                                    s->sym_index ? s->sym_index : section_sym,
+                                    R_DATA_PTR);
 #if PTR_SIZE == 4
                     dwarf_data4(dwarf_info_section, s->value);
 #else
@@ -2434,6 +2455,13 @@ ST_FUNC void tcc_debug_extern_sym(TCCState *s1, Sym *sym, int sh_num, int sym_bi
         int debug_type;
 
         debug_type = tcc_get_dwarf_info(s1, sym);
+        if (sym_bind != STB_GLOBAL && func_ind != -1 && debug_info) {
+            /* a static local: described in its block, as the
+               function's own locals are, with its symbol's address */
+            tcc_debug_stabs(s1, get_tok_str(sym->v, NULL), N_STSYM, 0,
+                            NULL, sym->c, debug_type);
+            return;
+        }
 	dwarf_data1(dwarf_info_section,
 		    sym_bind == STB_GLOBAL
 		    ? DWARF_ABBREV_VARIABLE_EXTERNAL
