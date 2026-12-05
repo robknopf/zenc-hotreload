@@ -10,7 +10,7 @@ set(CMAKE_C_EXTENSIONS ON)
 # Derive ZEN_VERSION from git (similar to Makefile)
 set(ZEN_VERSION "dev")
 execute_process(
-    COMMAND git describe --tags --always --dirty
+    COMMAND git describe --tags --match "v[0-9]*" --always --dirty
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     RESULT_VARIABLE GIT_DESCRIBE_RESULT
     OUTPUT_VARIABLE GIT_DESCRIBE_OUTPUT

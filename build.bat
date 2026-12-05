@@ -6,7 +6,7 @@ if "%CC%"=="" set CC=gcc
 
 rem Version - try git, then .version file, then "unknown"
 set ZEN_VERSION=unknown
-for /f "delims=" %%i in ('git describe --tags --always --dirty 2^>nul') do set ZEN_VERSION=%%i
+for /f "delims=" %%i in ('git describe --tags --match "v[0-9]*" --always --dirty 2^>nul') do set ZEN_VERSION=%%i
 if "!ZEN_VERSION!"=="unknown" (
     if exist .version (
         set /p ZEN_VERSION=<.version

@@ -19,14 +19,14 @@ endif
 # Default: gcc
 # To build with clang: make CC=clang
 # To build with zig:   make CC="zig cc"
-GIT_DESC := $(shell git describe --tags --always --dirty 2>/dev/null)
+GIT_DESC := $(shell git describe --tags --match "v[0-9]*" --always --dirty 2>/dev/null)
 ifneq ($(GIT_DESC),)
   GIT_VERSION := $(GIT_DESC)
 else
   GIT_VERSION := $(shell cat .version 2>/dev/null || echo "unknown")
 endif
 # The release tag of the commit being built, if it has one (v0.5.1, v0.5.1-rc1)
-RELEASE_TAG := $(shell git describe --tags --exact-match 2>/dev/null)
+RELEASE_TAG := $(shell git describe --tags --match "v[0-9]*" --exact-match 2>/dev/null)
 # A CI build that is not a release says which run made it
 ifneq ($(GITHUB_RUN_NUMBER),)
   ifeq ($(RELEASE_TAG),)
