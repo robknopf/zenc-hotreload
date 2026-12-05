@@ -10,6 +10,41 @@ its layout.
 This is for development. A release build is the same source compiled ahead of time, with
 none of this in it.
 
+## Getting started
+
+With zc built (`make` in the repository's root), run the example in
+[`docs/hot-reload/hello`](docs/hot-reload/hello):
+
+```sh
+cd docs/hot-reload/hello
+../../../zc build host.zc -o host
+./host
+```
+
+It prints a line twice a second. Leave it running, open `game.zc` in an editor, change
+`hello` to something else, and save:
+
+```
+frame 4: hello
+reload: game.zc changed, rebuilding
+reload: version 2 of game.zc loaded (zc 27 ms, tcc 8 ms, reload 5.8 ms)
+reload: 1 old version kept loaded (863 KB)
+frame 5: hello, edited while running
+```
+
+The frame count carried on: `frames` is a global of `game.zc`, and kept its value. Break
+the code and save: the error is printed, and the last version that compiled keeps running.
+Ctrl+C stops it.
+
+[`host.zc`](docs/hot-reload/hello/host.zc) is the part that keeps running: fifteen lines
+that create a `Reloader` for `game.zc`, ask it each time round the loop whether the file
+changed, and call the current `game_frame`. [`game.zc`](docs/hot-reload/hello/game.zc) is
+the part you edit. zc need not be on your PATH: the running program calls the zc that
+compiled it. The rest of this page is the reference: what a host can ask of the Reloader
+("Using it"), and what a reload keeps, refuses and doesn't handle.
+
+## About this page
+
 Everything here is checked by a test case in `tests/reload/cases/` (run by
 `make test-reload`), named in brackets after the claim. `make test-reload` also runs every
 compiler test program through the Reloader's own loader (`run_loader_tests.py`) and builds a

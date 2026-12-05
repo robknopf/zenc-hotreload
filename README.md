@@ -419,6 +419,9 @@ Add these configurations to your `.vscode` directory to enable one-click debuggi
 
 ### Hot reload
 
+**To try it:** [Getting started](HOT_RELOAD.md#getting-started) in HOT_RELOAD.md, an example
+to run and edit in three commands.
+
 A program can keep running while its Zen C code is edited. A *host* program uses
 `std/reload.zc`'s `Reloader`, which compiles the *module* with zc's own libtcc on every save,
 in memory, and switches to it between two calls. Globals, `static` locals and a block the
