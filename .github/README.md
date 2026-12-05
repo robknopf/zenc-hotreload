@@ -25,7 +25,8 @@ make test          # the compiler's tests
 make test-reload   # the reload tests
 ```
 
-To build a state that was verified on Linux and Windows, check out a `reload-v*` tag.
+To build a state that was verified on Linux and Windows, check out a `hotreload-v*` tag
+(the first, `hotreload-v0.5.2-rc3-2`, is also named `reload-v0.5.2-rc3-2`).
 `zc --version` is the community edition's version the build is based on.
 
 ## How it relates to upstream
