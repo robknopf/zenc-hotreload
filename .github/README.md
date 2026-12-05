@@ -23,8 +23,8 @@ Nothing else has to be installed.
 **2. Build and run the example.**
 
 ```sh
-cd docs/hot-reload/hello
-../../../zc build host.zc -o host
+cd hotreload-examples/hello
+../../zc build host.zc -o host
 ./host
 ```
 
@@ -37,7 +37,7 @@ frame 2: hello
 ```
 
 **3. Edit it while it runs.** Leave it running. In an editor, open
-`docs/hot-reload/hello/game.zc`, change `hello` to something else, and save.
+`hotreload-examples/hello/game.zc`, change `hello` to something else, and save.
 
 ```
 frame 4: hello
@@ -55,10 +55,10 @@ the last version that compiled keeps running. Stop the program with Ctrl+C.
 calls the `zc` that compiled it. To use `zc` from anywhere, add its folder to your PATH
 (`export PATH="$PWD:$PATH"` from the repository's root).
 
-**What the two files are.** [`host.zc`](../docs/hot-reload/hello/host.zc) is the part that
+**What the two files are.** [`host.zc`](../hotreload-examples/hello/host.zc) is the part that
 keeps running: it creates a `Reloader` for `game.zc`, and each time round its loop asks it
 whether the file changed (`poll()`) and calls the current `game_frame`.
-[`game.zc`](../docs/hot-reload/hello/game.zc) is the part you edit. A real program has the
+[`game.zc`](../hotreload-examples/hello/game.zc) is the part you edit. A real program has the
 same shape: the host owns the window and the libraries, the module is the game.
 
 ## Where to go next
@@ -76,7 +76,7 @@ same shape: the host owns the window and the libraries, the module is the game.
 ## Other ways to build
 
 **CMake** instead of make (3.28 was used; it also works from PowerShell or cmd). The
-compiler is then `build/zc`, so the example is built with `../../../build/zc`:
+compiler is then `build/zc`, so the example is built with `../../build/zc`:
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

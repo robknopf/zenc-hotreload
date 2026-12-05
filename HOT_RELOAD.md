@@ -13,11 +13,11 @@ none of this in it.
 ## Getting started
 
 With zc built (`make` in the repository's root), run the example in
-[`docs/hot-reload/hello`](docs/hot-reload/hello):
+[`hotreload-examples/hello`](hotreload-examples/hello):
 
 ```sh
-cd docs/hot-reload/hello
-../../../zc build host.zc -o host
+cd hotreload-examples/hello
+../../zc build host.zc -o host
 ./host
 ```
 
@@ -36,9 +36,9 @@ The frame count carried on: `frames` is a global of `game.zc`, and kept its valu
 the code and save: the error is printed, and the last version that compiled keeps running.
 Ctrl+C stops it.
 
-[`host.zc`](docs/hot-reload/hello/host.zc) is the part that keeps running: fifteen lines
+[`host.zc`](hotreload-examples/hello/host.zc) is the part that keeps running: fifteen lines
 that create a `Reloader` for `game.zc`, ask it each time round the loop whether the file
-changed, and call the current `game_frame`. [`game.zc`](docs/hot-reload/hello/game.zc) is
+changed, and call the current `game_frame`. [`game.zc`](hotreload-examples/hello/game.zc) is
 the part you edit. zc need not be on your PATH: the running program calls the zc that
 compiled it. The rest of this page is the reference: what a host can ask of the Reloader
 ("Using it"), and what a reload keeps, refuses and doesn't handle.
