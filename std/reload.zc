@@ -7264,7 +7264,6 @@ impl Reloader {
     /// How many old versions are kept loaded.
     fn kept(self) -> int { return (int)zr_kept(self.handle); }
 
-    /// Delete every version and the reloader.
     /// Calls `f`, a function of the module, so that a crash in it (SIGSEGV, SIGBUS, SIGFPE,
     /// SIGILL) doesn't end the program. If the version running came from a reload, the
     /// reload is undone: the version before runs again, with the state as it was. What the
@@ -7281,6 +7280,7 @@ impl Reloader {
     /// Crashes caught by call() and call_with().
     fn crashes(self) -> int { return (int)zr_crashes(self.handle); }
 
+    /// Delete every version and the reloader.
     fn free(self) {
         zr_free(self.handle);
         self.handle = NULL;
