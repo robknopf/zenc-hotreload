@@ -26,16 +26,23 @@ cd zenc-hotreload
 make
 ```
 
-This gives `zc` in the repository's root, and `tcc/` beside it: the small C compiler that
-compiles reloaded code. It can be used from there.
+make builds in the checkout itself: this gives `zc` (and `zc-lsp`, `zc-repl` and the other
+tools) in the repository's root, and `tcc/` beside it, the small C compiler that compiles
+reloaded code. You can use `zc` from there, with nothing installed: it finds its standard
+library (`std/`) and `tcc/` beside itself.
 
-To install it into a folder of your choice instead, build it for that folder:
+Installing is optional, and is the Makefile's `install` target. It copies `zc` and the
+tools into `bin/` of the folder you name, the standard library, zc's tcc and the CMake
+helper into its `share/zenc/`, and the headers and man pages beside them. That folder is
+compiled into `zc`, so build for it first:
 
 ```sh
 make clean
 make PREFIX=$HOME/toolchains/zenc
 make PREFIX=$HOME/toolchains/zenc install
 ```
+
+Then `zc` is `$HOME/toolchains/zenc/bin/zc`: put that `bin/` on your PATH.
 
 ### Building with CMake
 
@@ -44,22 +51,26 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ```
 
-This gives `build/zc`, and `build/tcc/` beside it. It can be used from there. CMake 3.28
-was used; it also builds from PowerShell or cmd.
+CMake builds in `build/`: this gives `build/zc` (and the tools), and `build/tcc/` beside
+it. You can use `build/zc` from there, with nothing installed. CMake 3.28 was used; it also
+builds from PowerShell or cmd.
 
-To install it into a folder of your choice:
+Installing is optional. It copies `zc` and the tools into `bin/` of the folder you name,
+and the standard library, zc's tcc and the CMake helper into its `share/zenc/`, as make's
+does:
 
 ```sh
 cmake --install build --prefix $HOME/toolchains/zenc
 ```
 
-An installed zc is `bin/zc` in that folder: put its `bin/` on your PATH.
+Then `zc` is `$HOME/toolchains/zenc/bin/zc`: put that `bin/` on your PATH.
 
 ## Getting started
 
 First ensure you have built the Zen C tools: see [Building](#building) above.
 
-Then build and run the example in [`hotreload-examples/hello`](hotreload-examples/hello):
+Then build and run the example in [`hotreload-examples/hello`](hotreload-examples/hello),
+with the `zc` you built. If you built with make:
 
 ```sh
 cd hotreload-examples/hello
@@ -67,7 +78,15 @@ cd hotreload-examples/hello
 ./host
 ```
 
-(With a CMake build, the compiler is `../../build/zc`.)
+If you built with CMake:
+
+```sh
+cd hotreload-examples/hello
+../../build/zc build host.zc -o host
+./host
+```
+
+If you installed zc and its `bin/` is on your PATH, it is `zc build host.zc -o host`.
 
 It prints a line twice a second. Leave it running, open `game.zc` in an editor, change
 `hello` to something else, and save:
