@@ -207,6 +207,47 @@ def run_all(zc, work):
         failed += 1
         failed_names.append('host_types')
 
+    # The zc a host runs when it names none: tests/reload/default_zc_host.zc. Not with
+    # TCC_DIR, whose libtcc is not zc's own: such a host knows no zc and uses PATH's.
+    if not os.environ.get('TCC_DIR'):
+        d = os.path.join(work, 'default_zc')
+        fake = os.path.join(d, 'fake')
+        os.makedirs(fake)
+        dz_host = os.path.join(work, 'default_zc_host' + EXE)
+        log, out_path = os.path.join(d, 'build.log'), os.path.join(d, 'out')
+        module, module_c = os.path.join(d, 'main.zc'), os.path.join(d, 'module.c')
+        with open(module, 'w') as f:
+            f.write('@link_name("default_zc_value")\nfn default_zc_value() -> int {\n    return 1;\n}\n')
+        # A zc that fails, first on PATH.
+        fake_zc = os.path.join(fake, 'zc.cmd' if os.name == 'nt' else 'zc')
+        with open(fake_zc, 'w') as f:
+            f.write('@echo off\necho the wrong zc 1>&2\nexit /b 1\n' if os.name == 'nt'
+                    else '#!/bin/sh\necho the wrong zc 1>&2\nexit 1\n')
+        os.chmod(fake_zc, 0o755)
+        env = dict(os.environ, PATH=fake + os.pathsep + os.environ.get('PATH', ''))
+        env.pop('ZC', None)
+        ok = build(zc, os.path.join(ROOT, 'tests', 'reload', 'default_zc_host.zc'), dz_host, flags, log)
+        why = 'the host does not build'
+        if ok:
+            with open(out_path, 'w') as out:
+                ok = run([dz_host, module, module_c], timeout=60, env=env, stdout=out,
+                         stderr=subprocess.STDOUT) == 0
+                why = "the zc that compiled the host was not used (PATH's was)"
+                if ok:
+                    out.flush()
+                    ok = run([dz_host, module, module_c], timeout=60, env=dict(env, ZC=fake_zc),
+                             stdout=out, stderr=subprocess.STDOUT) == 1
+                    why = 'ZC in the environment was not used'
+        if ok:
+            print("  [PASS] default_zc (the zc that compiled the host, not PATH's; ZC in the environment first)")
+            passed += 1
+        else:
+            print(f'  [FAIL] default_zc: {why}')
+            text = ''.join(open(p, errors='replace').read() for p in (log, out_path) if os.path.exists(p))
+            print(indented(text, '      ', 20), end='')
+            failed += 1
+            failed_names.append('default_zc')
+
     return results('reload', [('Passed: ', passed, True), ('Failed: ', failed, True),
                               ('Known not to work yet (XFAIL):', xfail, True),
                               ("Skipped (they need the Reloader's own loading):", skipped, False),

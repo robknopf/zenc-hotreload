@@ -89,6 +89,12 @@ fn main() -> int {
   seen up to that much later). `ZC_RELOAD_SCAN=1` in the environment makes it scan on
   Linux too, to test that. A header outside the directory that only the module's Zen C
   includes isn't watched: `watch()` a directory above both.
+- The zc that `build()` and `poll()` run is the one that compiled the host: the host
+  knows it from where its C compiler found zc's tcc directory, so no zc need be on PATH,
+  and a host built by one zc isn't rebuilt by another [`default_zc`]. `ZC` in the
+  environment names another, and `set_zc(path)` in the host comes before both. A host
+  compiled with another libtcc (`TCC_DIR`, `ZC_TCC_DIR`), or moved to a machine where that
+  zc isn't, runs the `zc` found on PATH.
 - `add_include(dir)` gives tcc a directory to find the module's C headers in, and zc
   too: zc reads them to know the names they declare, so a misspelled C function or
   constant is an error at the `.zc` line, not tcc's "undefined symbol".

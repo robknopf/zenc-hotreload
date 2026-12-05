@@ -1,0 +1,24 @@
+// The reload tests' check of the zc a Reloader runs when its host names none (no set_zc()).
+//
+// Usage: default_zc_host MODULE_ZC MODULE_C
+//
+// Builds the module once. Exit 0 when it built, 1 when it did not. run_reload_tests.py runs
+// it with a zc first on PATH that fails, and expects the build to succeed (the zc that
+// compiled this host is used, not PATH's), then with ZC naming the failing one, and expects
+// it to fail (the environment comes first).
+
+import "std/reload.zc"
+
+include <stdio.h>
+
+fn main(argc: int, argv: char**) -> int {
+    if argc < 3 {
+        fprintf(stderr, "usage: default_zc_host MODULE_ZC MODULE_C\n");
+        return 2;
+    }
+    let code = Reloader::new(argv[1], argv[2]);
+    code.verbose(false);
+    let built = code.build();
+    code.free();
+    return built ? 0 : 1;
+}

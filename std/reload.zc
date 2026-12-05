@@ -1991,11 +1991,50 @@ raw {
         return 1;
     }
 
+    static int zr_is_file(const char *path)
+    {
+        struct stat st;
+        return stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG;
+    }
+
+    // The zc a build runs, unless set_zc() names one: ZC in the environment; else the zc
+    // that compiled this program; else "zc", found on PATH. The compiling zc is found from
+    // where the C compiler found zc_tcc.h, which is zc's tcc directory: zc is beside that
+    // directory (a build by make or CMake) or in the bin/ of the prefix it is installed in
+    // (PREFIX/share/zenc/tcc). A program moved to another machine, or compiled with another
+    // libtcc, finds neither and uses PATH.
+    static char *zr_default_zc(void)
+    {
+        const char *env = getenv("ZC");
+        if (env && *env) return zr_strdup(env);
+    #ifdef ZC_OWN_TCC_HEADER
+        const char *header = ZC_OWN_TCC_HEADER;
+        const char *end = header + strlen(header);
+        while (end > header && end[-1] != '/' && end[-1] != '\\') end--;
+        size_t dir_len = (size_t)(end - header); // with its last separator
+    #ifdef _WIN32
+        const char *places[] = {"../zc.exe", "../../../bin/zc.exe"};
+    #else
+        const char *places[] = {"../zc", "../../../bin/zc"};
+    #endif
+        for (int i = 0; dir_len > 0 && i < 2; i++)
+        {
+            size_t n = dir_len + strlen(places[i]) + 1;
+            char *path = (char *)malloc(n);
+            if (!path) break;
+            snprintf(path, n, "%.*s%s", (int)dir_len, header, places[i]);
+            if (zr_is_file(path)) return path;
+            free(path);
+        }
+    #endif
+        return zr_strdup("zc");
+    }
+
     static void *zr_new(const char *source, const char *c_file)
     {
         ZrReloader *r = (ZrReloader *)calloc(1, sizeof(ZrReloader));
         if (!r) return NULL;
-        r->zc = zr_strdup("zc");
+        r->zc = zr_default_zc();
         r->source = zr_strdup(source);
         r->c_file = zr_strdup(c_file);
         r->keep_old = 1;
@@ -7130,7 +7169,8 @@ impl Reloader {
         return Reloader { handle: zr_new(source, c_file) };
     }
 
-    /// The zc to run (default "zc", found on PATH).
+    /// The zc to run. Without it: ZC in the environment, else the zc that compiled this
+    /// program, else "zc" found on PATH.
     fn set_zc(self, zc: const char*) { zr_set_zc(self.handle, zc); }
 
     /// More flags for `zc transpile`, as one string (for example "-D DEV").
