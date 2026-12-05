@@ -25,6 +25,22 @@ make test          # the compiler's tests
 make test-reload   # the reload tests
 ```
 
+If you prefer CMake (3.28 was used; it builds zc's own tcc too, from PowerShell or cmd as
+well as from a Unix shell):
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+python3 tests/scripts/run_reload_tests.py build/zc    # the reload tests
+cmake --install build --prefix ~/toolchains/zenc      # optional: bin/zc, share/zenc
+```
+
+The compiler's own tests are written for make's layout: run with a CMake build
+(`tests/scripts/run_tests.sh` finds `build/zc`), the two plugin tests fail, because they
+look for `plugins/` in the source tree and CMake builds the plugins in `build/plugins/`.
+A project of your own builds a reloading host with `cmake/ZcReload.cmake`
+([HOT_RELOAD.md](../HOT_RELOAD.md), "Building with CMake").
+
 To build a state that was verified on Linux and Windows, check out a `hotreload-v*` tag.
 `zc --version` is the community edition's version the build is based on.
 
