@@ -10,16 +10,67 @@ its layout.
 This is for development. A release build is the same source compiled ahead of time, with
 none of this in it.
 
+## Building
+
+Hot reload is part of the compiler in this repository: build it, and there is nothing else
+to install. You need `git` and a C compiler (`gcc` or `clang`), and `make` or CMake.
+
+```sh
+git clone https://github.com/robknopf/zenc-hotreload.git
+cd zenc-hotreload
+```
+
+`main` moves. To build a state that was tested on Linux and Windows, check out a
+`hotreload-v*` tag: `git checkout hotreload-v0.5.2-rc3-3`.
+
+### Building with make
+
+```sh
+make
+```
+
+This gives `zc` in the repository's root, and `tcc/` beside it: the small C compiler that
+compiles reloaded code. It can be used from there.
+
+To install it into a folder of your choice instead, build it for that folder:
+
+```sh
+make clean
+make PREFIX=$HOME/toolchains/zenc
+make PREFIX=$HOME/toolchains/zenc install
+```
+
+### Building with CMake
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+```
+
+This gives `build/zc`, and `build/tcc/` beside it. It can be used from there. CMake 3.28
+was used; it also builds from PowerShell or cmd.
+
+To install it into a folder of your choice:
+
+```sh
+cmake --install build --prefix $HOME/toolchains/zenc
+```
+
+An installed zc is `bin/zc` in that folder: put its `bin/` on your PATH.
+
 ## Getting started
 
-With zc built (`make` in the repository's root), run the example in
-[`hotreload-examples/hello`](hotreload-examples/hello):
+First ensure you have built the Zen C tools: see [Building](#building) above.
+
+Then build and run the example in [`hotreload-examples/hello`](hotreload-examples/hello):
 
 ```sh
 cd hotreload-examples/hello
 ../../zc build host.zc -o host
 ./host
 ```
+
+(With a CMake build, the compiler is `../../build/zc`.)
 
 It prints a line twice a second. Leave it running, open `game.zc` in an editor, change
 `hello` to something else, and save:
@@ -160,7 +211,7 @@ fn main() -> int {
 - Call the module through `call(f)` or `call_with(f, arg)`, so a crash in it doesn't end
   the program. False means it crashed (or was skipped): look its functions up again.
 
-**Building with CMake.** `cmake/ZcReload.cmake`, installed with zc in `share/zenc/cmake`,
+**Building your host with CMake.** `cmake/ZcReload.cmake`, installed with zc in `share/zenc/cmake`,
 gives a CMake project `zc_reload_host(<target> HOST <host.zc> MODULE <module.zc> [ZC <zc>]
 [ZC_FLAGS <flag>...])`: it transpiles the host, links it with zc's libtcc and exports its
 symbols, and writes `reload_paths.h` for the host to include, with where the module is and how
