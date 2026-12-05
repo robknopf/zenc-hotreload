@@ -20,8 +20,13 @@ git clone https://github.com/robknopf/zenc-hotreload.git
 cd zenc-hotreload
 ```
 
-`main` moves. To build a state that was tested on Linux and Windows, check out a
-`hotreload-v*` tag: `git checkout hotreload-v0.5.2-rc3-3`.
+A fresh clone is on the `main` branch, which has the newest changes, some of them not yet
+through the full tests. For a version that passed the tests on Linux and Windows, check
+out the newest `hotreload-v*` tag (`git tag -l 'hotreload-v*'` lists them):
+
+```sh
+git checkout hotreload-v0.5.2-rc3-3
+```
 
 ### Building with make
 
