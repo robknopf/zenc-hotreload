@@ -6,8 +6,8 @@ For each test, zc writes the C for tcc (`zc build --cc tcc --emit-c`); that C is
  - compiled the way the Reloader compiles a version and loaded by its loader
    (tests/reload/load_host.zc), its constructors and main run.
 Both with thread-locals made ordinary globals, as in a reload build. The exit codes must be
-the same, and the output too (unless the reference's own output differs from one run to the
-next, or it prints timings or what threads do in no set order: then only the exit code). A
+the same, and the output too (unless the reference's own output differs from one run to
+another, or it prints timings or what threads do in no set order: then only the exit code). A
 test whose reference doesn't build or run here is skipped: what's tested is the loader, not
 tcc or the test.
 
@@ -31,6 +31,26 @@ import tempfile
 
 from reload_common import (EXE, REQUIRED, ROOT, build, host_libs, indented, results, run,
                            zc_path, zc_tcc_dir)
+
+MORE_RUNS = 8  # of a reference whose output the loaded program's differs from
+
+
+def output_repeats(ref, ref1, d):
+    """Whether the reference prints what is in `ref1` on each of MORE_RUNS more runs.
+
+    Two runs alike don't show that a program's output repeats: a Map is walked in the order
+    of its hashes, whose seed is random for each process, and three keys come out in the same
+    order one time in six. Only an output that repeats is compared with the loaded program's.
+    """
+    again = os.path.join(d, 'ref_again.out')
+    for _ in range(MORE_RUNS):
+        with open(again, 'w') as out:
+            run([ref], timeout=30, cwd=d, stdin=subprocess.DEVNULL, stdout=out,
+                stderr=subprocess.DEVNULL)
+        if not filecmp.cmp(ref1, again, shallow=False):
+            return False
+    return True
+
 
 NOT_FOR_TCC = ('test_intel.zc', 'test_attributes.zc', 'test_simd_native.zc', '_arm64.zc', '_aarch64.zc')
 ORDER_FREE = ('thread', 'concurren', 'sync', 'std_expansion')  # timings, threads' order
@@ -170,7 +190,7 @@ def run_all(zc, work):
         if not (t.startswith('tests/bench/') or any(k in t for k in ORDER_FREE)):
             if filecmp.cmp(ref1, os.path.join(d, 'ref2.out'), shallow=False) and \
                     not filecmp.cmp(ref1, loaded_out, shallow=False):
-                same_out = False
+                same_out = not output_repeats(ref, ref1, d)
         if rc == rc1 and same_out:
             passed += 1
         else:
