@@ -69,10 +69,14 @@ def main(argv):
 
         if not build(configure=True) or not run_gives('host 1\nanswer 41\nanswer 42'):
             return 1
-        # nothing changed: the host is transpiled again, and neither compiled nor linked
+        # nothing changed: the host is neither transpiled, compiled nor linked
         built = os.stat(host).st_mtime_ns
         if not build():
             return 1
+        with open(log) as f:
+            if 'hot reload host' in f.read():
+                print('Reload CMake test: FAIL (a build after no change ran zc)')
+                return 1
         if os.stat(host).st_mtime_ns != built:
             print('Reload CMake test: FAIL (a build after no change wrote the host again)')
             return 1

@@ -7,10 +7,10 @@
 # a Zen C program whose MODULE is hot reloaded while it runs, by its HOST, with the Reloader of
 # std/reload.zc (HOT_RELOAD.md). Nothing in it is particular to a library.
 #
-# - HOST is transpiled to C by zc and built as <target>. Every build transpiles it again (target
-#   <target>_zc), so a change to a file it imports is seen; its C is compiled only when that
-#   changed it. It links zc's libtcc, and exports its symbols (-rdynamic; on Windows
-#   --export-all-symbols), so the module can call the host and the libraries linked into it.
+# - HOST is transpiled to C by zc and built as <target>, again when the host, a file it imports
+#   or zc changes (zc's --depfile says which files those are). It links zc's libtcc, and
+#   exports its symbols (-rdynamic; on Windows --export-all-symbols), so the module can call the
+#   host and the libraries linked into it.
 # - The host learns where things are from reload_paths.h (in <build>/zc_reload/<target>), which it
 #   includes (`include "reload_paths.h"`):
 #     ZC_RELOAD_MODULE    the module's root .zc, for Reloader::new
@@ -29,6 +29,9 @@ function(zc_reload_host target)
     cmake_parse_arguments(PARSE_ARGV 1 arg "" "HOST;MODULE;ZC" "ZC_FLAGS")
     if(NOT arg_HOST OR NOT arg_MODULE)
         message(FATAL_ERROR "zc_reload_host(${target}): HOST and MODULE are needed")
+    endif()
+    if(CMAKE_VERSION VERSION_LESS 3.20)
+        message(FATAL_ERROR "zc_reload_host needs CMake 3.20, for the DEPFILE of add_custom_command")
     endif()
     if(NOT arg_ZC)
         set(arg_ZC zc)
@@ -63,19 +66,22 @@ function(zc_reload_host target)
 #define ZC_RELOAD_ZC_FLAGS "@ZC_RELOAD_ZC_FLAGS@"
 ]] @ONLY)
 
-    # The host's C, transpiled again by every build: zc alone knows the files the host imports,
-    # and a change to any of them changes the C. It is written beside the C and copied over it
-    # only when it differs, so a build after no change compiles and links nothing.
-    add_custom_target(${target}_zc
-                      COMMAND "${CMAKE_COMMAND}" -E make_directory "${dir}"
-                      COMMAND "${zc}" transpile -q ${arg_ZC_FLAGS} -I "${dir}" "${host}" -o "${host_c}.new"
-                      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${host_c}.new" "${host_c}"
-                      BYPRODUCTS "${host_c}"
-                      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-                      COMMENT "zc: ${arg_HOST} (hot reload host)"
-                      VERBATIM)
+    # The host's C. zc alone knows the files the host imports, and a change to any of them
+    # changes the C: zc lists what it read (--depfile), and the build runs it again when one of
+    # those changed, or zc itself. CMP0116: the list's paths are read as zc wrote them.
+    cmake_policy(PUSH)
+    cmake_policy(SET CMP0116 NEW)
+    add_custom_command(OUTPUT "${host_c}"
+                       COMMAND "${CMAKE_COMMAND}" -E make_directory "${dir}"
+                       COMMAND "${zc}" transpile -q ${arg_ZC_FLAGS} -I "${dir}" "${host}" -o "${host_c}"
+                               --depfile "${host_c}.d"
+                       DEPENDS "${host}" "${dir}/reload_paths.h" "${zc}"
+                       DEPFILE "${host_c}.d"
+                       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+                       COMMENT "zc: ${arg_HOST} (hot reload host)"
+                       VERBATIM)
+    cmake_policy(POP)
     add_executable(${target} "${host_c}")
-    add_dependencies(${target} ${target}_zc)
     target_include_directories(${target} PRIVATE "${dir}" "${tcc_dir}")
     if(WIN32)
         target_link_options(${target} PRIVATE "LINKER:--export-all-symbols")
