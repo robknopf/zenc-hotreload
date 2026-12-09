@@ -1,0 +1,5 @@
+// Imported by host.zc. run_reload_cmake_test.py edits its copy and builds again: the host is
+// transpiled again, though host.zc itself did not change.
+fn host_tag() -> int {
+    return 1;
+}

@@ -232,8 +232,9 @@ gives a CMake project `zc_reload_host(<target> HOST <host.zc> MODULE <module.zc>
 [ZC_FLAGS <flag>...])`: it transpiles the host, links it with zc's libtcc and exports its
 symbols, and writes `reload_paths.h` for the host to include, with where the module is and how
 zc builds it (`ZC_RELOAD_MODULE`, `ZC_RELOAD_C`, `ZC_RELOAD_ZC`, `ZC_RELOAD_ZC_FLAGS`).
-`ZC_FLAGS` are the host's and the module's alike, and their `-I` paths reach tcc too
-[`run_reload_cmake_test.py`]. A library the module calls, linked into the host from a static
+`ZC_FLAGS` are the host's and the module's alike, and their `-I` paths reach tcc too. Every
+build transpiles the host again, so a change to a file it imports is built; its C is compiled
+only when the change reached it [`run_reload_cmake_test.py`]. A library the module calls, linked into the host from a static
 archive, needs `--whole-archive` (the project adds it), or only what the host uses is there.
 
 ```cmake

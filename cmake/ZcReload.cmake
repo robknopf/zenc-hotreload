@@ -7,9 +7,10 @@
 # a Zen C program whose MODULE is hot reloaded while it runs, by its HOST, with the Reloader of
 # std/reload.zc (HOT_RELOAD.md). Nothing in it is particular to a library.
 #
-# - HOST is transpiled to C by zc and built as <target>. It links zc's libtcc, and exports its
-#   symbols (-rdynamic; on Windows --export-all-symbols), so the module can call the host and
-#   the libraries linked into it.
+# - HOST is transpiled to C by zc and built as <target>. Every build transpiles it again (target
+#   <target>_zc), so a change to a file it imports is seen; its C is compiled only when that
+#   changed it. It links zc's libtcc, and exports its symbols (-rdynamic; on Windows
+#   --export-all-symbols), so the module can call the host and the libraries linked into it.
 # - The host learns where things are from reload_paths.h (in <build>/zc_reload/<target>), which it
 #   includes (`include "reload_paths.h"`):
 #     ZC_RELOAD_MODULE    the module's root .zc, for Reloader::new
@@ -36,6 +37,7 @@ function(zc_reload_host target)
     set(zc "${zc_reload_zc_${target}}")
     execute_process(COMMAND "${zc}" --tcc-dir OUTPUT_VARIABLE tcc_dir
                     OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    file(TO_CMAKE_PATH "${tcc_dir}" tcc_dir) # on Windows zc prints it with backslashes
 
     get_filename_component(host "${arg_HOST}" ABSOLUTE)
     get_filename_component(module "${arg_MODULE}" ABSOLUTE)
@@ -61,14 +63,19 @@ function(zc_reload_host target)
 #define ZC_RELOAD_ZC_FLAGS "@ZC_RELOAD_ZC_FLAGS@"
 ]] @ONLY)
 
-    add_custom_command(OUTPUT "${host_c}"
-                       COMMAND "${CMAKE_COMMAND}" -E make_directory "${dir}"
-                       COMMAND "${zc}" transpile -q ${arg_ZC_FLAGS} -I "${dir}" "${host}" -o "${host_c}"
-                       DEPENDS "${host}" "${dir}/reload_paths.h"
-                       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-                       COMMENT "zc: ${arg_HOST} (hot reload host)"
-                       VERBATIM)
+    # The host's C, transpiled again by every build: zc alone knows the files the host imports,
+    # and a change to any of them changes the C. It is written beside the C and copied over it
+    # only when it differs, so a build after no change compiles and links nothing.
+    add_custom_target(${target}_zc
+                      COMMAND "${CMAKE_COMMAND}" -E make_directory "${dir}"
+                      COMMAND "${zc}" transpile -q ${arg_ZC_FLAGS} -I "${dir}" "${host}" -o "${host_c}.new"
+                      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${host_c}.new" "${host_c}"
+                      BYPRODUCTS "${host_c}"
+                      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+                      COMMENT "zc: ${arg_HOST} (hot reload host)"
+                      VERBATIM)
     add_executable(${target} "${host_c}")
+    add_dependencies(${target} ${target}_zc)
     target_include_directories(${target} PRIVATE "${dir}" "${tcc_dir}")
     if(WIN32)
         target_link_options(${target} PRIVATE "LINKER:--export-all-symbols")

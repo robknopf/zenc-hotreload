@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """ZcReload.cmake (cmake/): tests/reload/cmake/ configured and built with it, against this zc,
-and its host run: it loads a module, edits it, and must see the edit. Skipped without cmake (or
-zc's own tcc), unless ZC_RELOAD_REQUIRED is set.
+and its host run: it loads a module, edits it, and must see the edit. Then a file the host
+imports is edited: the next build must give a host with the edit, and a build after no change
+must leave the host as it is. Skipped without cmake (or zc's own tcc), unless
+ZC_RELOAD_REQUIRED is set.
 
 Usage: tests/scripts/run_reload_cmake_test.py [ZC]   (default ./zc)
 """
@@ -30,31 +32,54 @@ def main(argv):
     try:
         src = os.path.join(ROOT, 'tests', 'reload', 'cmake')
         module = os.path.join(work, 'module.zc')
-        shutil.copy(os.path.join(src, 'module.zc'), module)
+        dep = os.path.join(work, 'host_dep.zc')
+        shutil.copy(os.path.join(src, 'dep', 'host_dep.zc'), dep)
         build_dir = os.path.join(work, 'build')
         log = os.path.join(work, 'log')
-        with open(log, 'w') as f:
-            ok = subprocess.run(['cmake', '-S', src, '-B', build_dir, '-DZENC_CMAKE_DIR=' + os.path.join(ROOT, 'cmake'),
-                                 '-DTEST_ZC=' + zc, '-DTEST_MODULE=' + module],
-                                stdout=f, stderr=subprocess.STDOUT).returncode == 0 and \
-                subprocess.run(['cmake', '--build', build_dir], stdout=f, stderr=subprocess.STDOUT).returncode == 0
-        if not ok:
+        host = os.path.join(build_dir, 'reload_cmake_host' + EXE)
+
+        def build(configure=False):
+            steps = [['cmake', '--build', build_dir]]
+            if configure:
+                steps.insert(0, ['cmake', '-S', src, '-B', build_dir, '-DZENC_CMAKE_DIR=' + os.path.join(ROOT, 'cmake'),
+                                 '-DTEST_ZC=' + zc, '-DTEST_MODULE=' + module, '-DTEST_IMPORT_DIR=' + work])
+            with open(log, 'w') as f:
+                if all(subprocess.run(step, stdout=f, stderr=subprocess.STDOUT).returncode == 0 for step in steps):
+                    return True
             print('Reload CMake test: FAIL (the host does not build)')
             print(indented(log, '    ', 30, tail=True), end='')
-            return 1
-        host = os.path.join(build_dir, 'reload_cmake_host' + EXE)
-        try:
-            r = subprocess.run([host], cwd=work, capture_output=True, text=True, timeout=120)
-            out = (r.stdout + r.stderr).strip()
-        except subprocess.TimeoutExpired:
-            out = '(timed out)'
-        expected = 'answer 41\nanswer 42'
-        if out.replace('\r\n', '\n') != expected:
+            return False
+
+        def run_gives(expected):
+            # the host rewrites the module: each run starts from the first version
+            shutil.copy(os.path.join(src, 'module.zc'), module)
+            try:
+                r = subprocess.run([host], cwd=work, capture_output=True, text=True, timeout=120)
+                out = (r.stdout + r.stderr).strip()
+            except subprocess.TimeoutExpired:
+                out = '(timed out)'
+            if out.replace('\r\n', '\n') == expected:
+                return True
             print('Reload CMake test: FAIL')
             print('  expected:')
             print(indented(expected, '    '), end='')
             print('  got:')
             print(indented(out, '    '), end='')
+            return False
+
+        if not build(configure=True) or not run_gives('host 1\nanswer 41\nanswer 42'):
+            return 1
+        # nothing changed: the host is transpiled again, and neither compiled nor linked
+        built = os.stat(host).st_mtime_ns
+        if not build():
+            return 1
+        if os.stat(host).st_mtime_ns != built:
+            print('Reload CMake test: FAIL (a build after no change wrote the host again)')
+            return 1
+        # a file the host imports changes, host.zc does not: the host is built again
+        with open(dep, 'w') as f:
+            f.write('fn host_tag() -> int {\n    return 2;\n}\n')
+        if not build() or not run_gives('host 2\nanswer 41\nanswer 42'):
             return 1
         print('Reload CMake test: PASS')
         return 0

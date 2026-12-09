@@ -2,6 +2,7 @@
 // to build it, loads it, rewrites it and waits for poll() to load the edit.
 import "std/reload.zc"
 import "std/io.zc"
+import "host_dep.zc"
 
 include <stdio.h>
 include "reload_paths.h"
@@ -22,6 +23,7 @@ extern fn zc_test_call(f: void*) -> int;
 extern fn usleep(us: u32) -> int;
 
 fn main() -> int {
+    println(f"host {host_tag()}");
     let code = Reloader::new(ZC_RELOAD_MODULE, ZC_RELOAD_C);
     code.set_zc(ZC_RELOAD_ZC);
     code.set_zc_flags(ZC_RELOAD_ZC_FLAGS);
