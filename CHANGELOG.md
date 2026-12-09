@@ -2,7 +2,7 @@
 
 The most significant changes of each release. Every change is listed in the [full changelog](https://zenc-lang-ce.github.io/docs/changelog/).
 
-## 0.5.2 (WIP)
+## 0.5.2
 
 Mainly a bug-fix release, but a large one. `zc build` and `zc run` now run the same
 typechecker as `zc check`: what only `zc check` used to catch is a warning in a build,
@@ -23,6 +23,10 @@ upgrade*.
   the language server indexes a 16,000-file workspace in about 1 s instead of 8.
 - **Incremental builds.** `zc build --incremental` splits the C by module, compiles it
   in parallel and, on the next build, compiles again only what changed.
+- **Dependency files for build systems.** `--depfile FILE` writes every file a
+  compilation read — sources and their imports, embedded files, C headers, `zenc.json`,
+  plugins and the C files it links — as a Make rule for the output, so Make, Ninja and
+  CMake rerun `zc` when one of them changes.
 - **Modules.** Two modules can import each other; aliased and selective imports
   (`import { f } from`, `as *`) find their functions, types, aliases and globals, and
   each module's globals are its own.
@@ -166,6 +170,7 @@ upgrade*.
 - `zc` reports what reached the C compiler: an undefined variable (with "Did you mean"), a method the type does not have [#314](https://github.com/zenc-lang-ce/zenc/pull/314), a call of a field, a variable or a value that is not a function (`b.len()` with `len: int`) [#358](https://github.com/zenc-lang-ce/zenc/issues/358), the type a method mixed in with `use` returns, a function whose last statement is an expression and not a `return`, a compound assignment to a `const`, `const x = 5;` in a function [#309](https://github.com/zenc-lang-ce/zenc/pull/309), a default value that names a parameter or a local of the caller, moving a value bound by a `match` arm, a variant written without its enum, and a struct with the name of an enum.
 - Escape analysis: no false escape for a pointer cursor moved along a text, a recursive call that returns its argument, a `test` block or a cast of `malloc`; a pointer to a local is still found when it escapes through a struct, an array, a cast or a later assignment.
 - Escape analysis: a method of a generic written `-> T` gives back a value its receiver holds, not an address in it, so `let r = Result<Node*>::Ok(n); return r.unwrap();` is accepted, also with `Option`, `unwrap_or`, `expect`, `Vec::get`, `pop` and a generic of the program's. `zc check` rejected it, and `zc build` warned that it would from 0.6, when `T` was a pointer and the receiver a local. A pointer to a local that a generic holds is still found: `Option<int*>::Some(&x)`, `v.push(&x)` or `c.set(&x)` and then the value given back, returned [#607](https://github.com/zenc-lang-ce/zenc/issues/607).
+- Escape analysis: a pointer to a local given to a generic method written `-> T`, such as `o.unwrap_or(&x)`, goes into the result, not into the receiver, so `o` can still be returned. `zc check` rejected it since the change above. `Set::add(&x)`, `push` and `set` still mark their receiver.
 - Lambdas: parameters without a type take them from the first call, which checks the body with them; a returned lambda takes the function's return type.
 - `match`: negative literals and ranges as patterns (`-1 =>`, `-5..-2 =>`); a variant without its enum (`Red =>`) is the one of the matched value's enum; a `ref` binding points to the value through a pointer (`match *p`) [#352](https://github.com/zenc-lang-ce/zenc/pull/352) and into a copy for a field of a temporary (`match make().held`) [#353](https://github.com/zenc-lang-ce/zenc/issues/353); a pointer subject works.
 - Enums: `Color.Green` and `Enum::Variant()` for a variant without a payload; a payload-less variant of a generic enum is a value of its enum; a variable hides an enum or a variant with the same name; a variant of an enum without payloads is a constant, so it can be the value of a global, a `def` or a global array.
