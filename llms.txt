@@ -99,6 +99,10 @@ These cannot name a variable, field, parameter or function, and several are comm
 `launch`, `plugin`, `opaque`, `comptime`, `and`, `or`, `assert`, `defer`. Also avoid `match`,
 `type` and `in` as names: they parse wrong in expressions.
 
+Until CE issue 637 is fixed, do not give a top-level function the name of a function-type
+parameter it could be mistaken for; with std/option.zc, result.zc or vec.zc imported, that
+means no function named `f`.
+
 ## C from Zen C
 
     import "std/vec.zc"                 // a Zen C module; `import "./other.zc"`, `... as other;`
