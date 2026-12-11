@@ -1,0 +1,152 @@
+# Zen C for an agent that knows C
+
+Zen C compiles to C. This file lists what differs from C, for zc 0.5.2 (zenc-hotreload
+hotreload-v0.5.2-3). Every example here compiles. Read it whole; do not guess syntax from
+Rust or from older Zen C. More: tests/language/ (what the compiler accepts) and std/.
+
+## Commands and errors
+
+    zc run game.zc            # compile and run        zc build game.zc -o game
+    zc check game.zc          # typecheck only         zc transpile game.zc -o game.c
+
+- zc reports: syntax, reserved words, unknown Zen C names, wrong argument counts, mismatched
+  Zen C types. `zc check` makes all of them errors; in a build some are warnings (until 0.6),
+  so fix warnings too.
+- The C compiler reports the rest, at the `.zc` line (`game.zc:4:17: error: 'P' has no member
+  named 'nope'`): unknown struct fields, wrong arguments to C functions, missing headers.
+
+## Declarations
+
+    let a = 3;                 // type inferred; variables are mutable
+    let b: f32 = 1.5;          // `let name: Type = value;`, never `int a = 3;`
+    let n: int;                // uninitialized
+    let p: int* = &a;          // pointers as in C: *p, p[i], NULL
+    let _ = f();               // discard a result
+    def MAX_SHOTS = 8;         // a constant; `const` cannot start a declaration
+    def SPEED: f32 = 2.5;
+    let SCORE = 0;             // a global variable (top level)
+    static let calls = 0;      // a static local, inside a function
+    alias Meters = f32;        // typedef
+
+Types: `int` (i32), `i8`..`i64`, `u8`..`u64`, `f32`, `f64`, `usize`, `bool`, `char`,
+`string` (a `char*`), `void*`, `c_int`, `c_long`. `const` goes inside a type:
+`let s: const char* = "x";`, `fn f(p: const void*)`.
+
+## Functions, structs, methods
+
+    fn clamp(v: int, lo: int, hi: int) -> int {      // no `-> T` means void
+        if v < lo { return lo; } else if v > hi { return hi; }
+        return v;
+    }
+
+    struct Entity { id: u32; pos: [f32; 2]; alive: bool; }
+    let e = Entity{id: 1, pos: [1.0, 2.0], alive: true};   // commas between the values
+    let pe = &e;
+    pe.id = 2;                 // `.` through a pointer (`->` also works)
+
+    impl Entity {
+        fn new(id: u32) -> Entity { return Entity{id: id, pos: [0.0, 0.0], alive: true}; }
+        fn kill(self) { self.alive = false; }       // `self` is a pointer to the receiver
+    }
+    let e2 = Entity::new(3);   // static method `Type::name(...)`
+    e2.kill();
+
+`union U { f: f32; u: u32; }` as in C. A C function pointer type is `fn*(int) -> int`
+(pass a named function); `fn(int) -> int` is a closure and does not take one.
+
+## Enums and match
+
+    enum State { Idle, Run, Jump, }                  // values State::Idle; (int)State::Run == 1
+    enum Shape { Circle(f32), Rect(f32, f32), }      // variants with data: Shape::Rect(2.0, 3.0)
+
+    let label = match state { State::Idle => "idle", State::Run => "run", _ => "jump", };
+    match shape {
+        Shape::Circle(r) => { return 3.0 * r * r; },
+        Shape::Rect(w, h) => { return w * h; },
+    }
+    let tier = match n { 0 => 10, 3..5 => 30, 10..=15 => 40, _ => 0, };   // ranges; no `a | b`
+
+## Arrays, tables, loops
+
+    let arr: [int; 3] = [1, 2, 3];      // also written `int[3]`
+    let grid: [[u8; 2]; 2] = [[1, 2], [3, 4]];
+    let buf: [char; 32];
+    let view: [int] = arr;              // a slice
+    second([7, 8]);                     // an array literal is a value: an argument, `[a, b][i]`
+    def NAMES: [string; 3] = ["idle", "run", "jump"];     // a constant table of strings
+    def OFFSETS: [[int; 2]; 2] = [[1, 0], [0, 1]];        // a constant table of arrays
+    let ENTITIES: [Entity; 64];         // a global array
+
+A pointer cannot take an array literal (`let q: int* = [1, 2];` crashes): keep the array in
+a variable and use `&a[0]`.
+
+    for i in 0..4 { }                   // 0,1,2,3     for i in 0..=4 step 2 { }   // 0,2,4
+    for x in [1, 2, 3] { }              // elements    for (let j = 0; j < 2; j++) { }
+    while n < 20 { }                    // no parentheses needed
+    loop { if done { break; } }         // forever
+    for _ in 0..3 { }                   // repeat 3 times (`repeat` was removed)
+
+Operators as in C (`+=`, `++`, `&&`, `||`, `!`, `? :`, bit operators); `and`, `or`, `not`
+also work. Casts as in C: `(int)f`, `(u32)h`, `(const u8*)s`, `(Entity*)malloc(sizeof(Entity))`.
+An integer literal is an `int`: write `(i64)1 << 40`.
+
+## Reserved words
+
+These cannot name a variable, field, parameter or function, and several are common C names:
+`loop`, `def`, `test`, `use`, `self`, `alias`, `impl`, `trait`, `guard`, `unless`, `repeat`,
+`launch`, `plugin`, `opaque`, `comptime`, `and`, `or`, `assert`, `defer`. Also avoid `match`,
+`type` and `in` as names: they parse wrong in expressions.
+
+## C from Zen C
+
+    import "std/vec.zc"                 // a Zen C module; `import "./other.zc"`, `... as other;`
+    include <stdio.h>                   // a C header: then call its functions directly
+    include "mylib.h"
+
+    snprintf(buf, 32, "%s:%d", name, hp);
+    qsort(a, 3, sizeof(int), cmp_int);  // fn cmp_int(a: const void*, b: const void*) -> c_int
+
+    raw {                               // verbatim C, copied to the output
+        static int c_helper(int x) { return x + 1; }
+    }
+    extern fn c_helper(x: c_int) -> c_int;   // declare what `raw` or another C file defines
+
+## Strings, printing, defer
+
+    let line = f"{name} has {hp} hp";   // a `char*` in a static buffer of that line: no
+                                        // allocation; overwritten when the line runs again
+    println(f"score {score}");          // needs import "std/io.zc"; also print, eprintln
+    defer free(m);                      // runs when the block ends; `defer { ... }` for more
+
+Compare strings with `strcmp` (`include <string.h>`). A ternary inside an f-string's `{}`
+does not work; compute it first.
+
+## Option and Result
+
+    import "std/option.zc"              // Option<int>::Some(v), Option<int>::None()
+    import "std/result.zc"              // Result<int>::Ok(v), Result<int>::Err("why")
+    if h.is_some() { use_it(h.unwrap()); }      // is_none, unwrap_or(d); is_ok, is_err
+    let v = parse(n)?;                  // in a function returning Result/Option: return early
+
+## std modules for a game (import "std/<file>")
+
+- vec.zc: `Vec<T>::new()`, `push`, `pop`, `get(i)`, `get_ref(i)` (a `T*`), `remove(i)`,
+  `length()`, `free()`; `for s in shots { }`. An index out of bounds stops the program.
+- map.zc: `Map<V>::new()` with string keys: `put(k, v)`, `get(k)` (an `Option<V>`), `contains(k)`.
+- math.zc: `Math::sqrt(x)`, `Math::sin`, `Math::atan2`, `Math::PI()` (f64). `include <math.h>`
+  for `sqrtf` and the rest.
+- random.zc: `Random::from_seed(7)`, `next_int_range(1, 6)`, `next_double()`, `next_bool()`.
+- time.zc: `Time::now()` (u64), `Time::sleep_ms(16)`.
+- string.zc: `String::from("ab")`, `c_str()`, `destroy()`: an owned, growable string.
+- arena.zc: `Arena::new(bytes)`, `alloc<T>()`, `alloc_n<T>(n)`, `reset()`, `free()`.
+- sort.zc: `sort_int(a, n)`, `sort_float(a, n)`, `sort<T>(a, n)`.
+- fs.zc: `File::read_all(path)` (a `Result<String>`), `File::exists(path)`.
+- io.zc, option.zc, result.zc: above. set.zc, queue.zc, stack.zc, json.zc, path.zc exist too.
+
+## Tests
+
+    test "clamp keeps a value in range" {
+        assert(clamp(9, 0, 5) == 5, "clamp(9, 0, 5) should return 5");
+    }
+
+`zc run file.zc` runs a file's `test` blocks when it has no `fn main()`.
