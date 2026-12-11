@@ -1,7 +1,7 @@
 # Zen C for an agent that knows C
 
 Zen C compiles to C. This file lists what differs from C, for zc 0.5.2 (zenc-hotreload
-hotreload-v0.5.2-3). Every example here compiles. Read it whole; do not guess syntax from
+hotreload-v0.5.2-5). Every example here compiles. Read it whole; do not guess syntax from
 Rust or from older Zen C. `make install` puts this file in `<prefix>/share/zenc/`, beside
 `std/` (the directory `zc --paths` lists last). In a checkout, tests/language/ shows what
 the compiler accepts.
@@ -79,8 +79,8 @@ Types: `int` (i32), `i8`..`i64`, `u8`..`u64`, `f32`, `f64`, `usize`, `bool`, `ch
     def OFFSETS: [[int; 2]; 2] = [[1, 0], [0, 1]];        // a constant table of arrays
     let ENTITIES: [Entity; 64];         // a global array
 
-A pointer cannot take an array literal (`let q: int* = [1, 2];` crashes): keep the array in
-a variable and use `&a[0]`.
+A pointer cannot take an array literal (`let q: int* = [1, 2];`), except as an argument: keep
+the array in a variable and use `&a[0]`.
 
     for i in 0..4 { }                   // 0,1,2,3     for i in 0..=4 step 2 { }   // 0,2,4
     for x in [1, 2, 3] { }              // elements    for (let j = 0; j < 2; j++) { }
