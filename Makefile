@@ -567,6 +567,9 @@ install: $(TARGET) install-tools
 	$(INSTALL) -m 644 src/repl/docs.json $(SHAREDIR)/docs.json
 	$(INSTALL) -m 644 src/misc/zenc.json $(SHAREDIR)/zenc.json
 
+	# Install the language summary for agents, which matches this zc
+	$(INSTALL) -m 644 llms.txt $(SHAREDIR)/llms.txt
+
 	# Install the CMake helper for hot reloading programs (HOT_RELOAD.md)
 	$(INSTALL) -d $(SHAREDIR)/cmake
 	$(INSTALL) -m 644 cmake/ZcReload.cmake $(SHAREDIR)/cmake/ZcReload.cmake
