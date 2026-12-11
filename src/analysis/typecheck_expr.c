@@ -1051,9 +1051,27 @@ static int is_untyped_constant(ASTNode *node, Type *target)
 // The array literal `literal` takes its type from `expected`, the type it was found to fit: the
 // array itself, or an array of what a pointer points to or of a slice's elements. Its own type
 // comes from its first element, and an integer fits another integer's place (`[1, 2]` where a
-// `[u8; 2]` or a `u8*` is expected): codegen writes the array with the type it has here.
+// `[u8; 2]` or a `u8*` is expected): codegen writes the array with the type it has here. In a
+// ternary, each branch that is a literal takes it. Any other `literal` keeps its type.
 static void array_literal_takes(ASTNode *literal, Type *expected)
 {
+    if (literal->kind == NODE_TERNARY)
+    {
+        ASTNode *then = literal->ternary.true_expr;
+        array_literal_takes(then, expected);
+        array_literal_takes(literal->ternary.false_expr, expected);
+        // The ternary has the type of its then branch.
+        Type *result = resolve_alias(literal->type_info);
+        if (result && result->kind == TYPE_ARRAY)
+        {
+            literal->type_info = then->type_info;
+        }
+        return;
+    }
+    if (literal->kind != NODE_EXPR_ARRAY_LITERAL)
+    {
+        return;
+    }
     Type *own = resolve_alias(literal->type_info);
     Type *resolved = resolve_alias(expected);
     if (!own || own->kind != TYPE_ARRAY || !literal->array_literal.elements)
@@ -1092,28 +1110,42 @@ static int check_elements_against(TypeChecker *tc, Type *element, ASTNode *liter
     return 1;
 }
 
+// The elements of the array `value` against the slice element type `element`: an array literal's
+// one by one, also in each branch of a ternary.
+static int check_slice_elements(TypeChecker *tc, Type *element, Type *value, Token t,
+                                ASTNode *value_node, int is_call_arg)
+{
+    if (value_node && value_node->kind == NODE_TERNARY)
+    {
+        ASTNode *branches[] = {value_node->ternary.true_expr, value_node->ternary.false_expr};
+        return check_slice_elements(tc, element, branches[0]->type_info, t, branches[0],
+                                    is_call_arg) &&
+               check_slice_elements(tc, element, branches[1]->type_info, t, branches[1],
+                                    is_call_arg);
+    }
+    if (value_node && value_node->kind == NODE_EXPR_ARRAY_LITERAL)
+    {
+        return check_elements_against(tc, element, value_node, is_call_arg);
+    }
+    Type *array = resolve_alias(value);
+    return !array || !array->inner ||
+           check_type_compatibility(tc, element, array->inner, t, NULL, is_call_arg);
+}
+
 // An array, `value`, where the slice `target` is expected: each element must fit the slice's
 // element type (an array literal's, one by one).
 static int check_array_as_slice(TypeChecker *tc, Type *target, Type *value, Token t,
                                 ASTNode *value_node, int is_call_arg)
 {
     Type *slice_elem = slice_element(resolve_alias(target));
-    if (value_node && value_node->kind == NODE_EXPR_ARRAY_LITERAL)
-    {
-        if (!check_elements_against(tc, slice_elem, value_node, is_call_arg))
-        {
-            return 0;
-        }
-        // The literal is an array of the slice's elements, before it becomes the slice's operand.
-        array_literal_takes(value_node, target);
-    }
-    else if (!check_type_compatibility(tc, slice_elem, resolve_alias(value)->inner, t, NULL,
-                                       is_call_arg))
+    if (!check_slice_elements(tc, slice_elem, value, t, value_node, is_call_arg))
     {
         return 0;
     }
     if (value_node)
     {
+        // A literal is an array of the slice's elements, before it becomes the slice's operand.
+        array_literal_takes(value_node, target);
         view_array_as_slice(value_node, target);
     }
     return 1;
@@ -1210,6 +1242,23 @@ static void check_integer_conversion(TypeChecker *tc, Type *target, Type *value,
     zfree(v_str);
 }
 
+// A value stored in a place that lives at `place_depth`: a pointer must not point into a scope
+// shorter than the place (a higher depth is a shorter scope). 0 when it does, after the error.
+int tc_check_stored_depth(TypeChecker *tc, int place_depth, Type *value, Token t)
+{
+    Type *resolved = resolve_alias(value);
+    if (!resolved || resolved->kind != TYPE_POINTER || place_depth >= resolved->lifetime_depth)
+    {
+        return 1;
+    }
+    const char *hints[] = {"The source pointer belongs to a child scope and will become "
+                           "invalid when that scope ends.",
+                           "Consider copying the value instead of taking a reference.", NULL};
+    tc_escape_error(tc, t, "Escape analysis error: pointer assigned to a location that outlives it",
+                    hints);
+    return 0;
+}
+
 static int check_compatibility(TypeChecker *tc, Type *target, Type *value, Token t,
                                ASTNode *value_node, int is_call_arg)
 {
@@ -1303,21 +1352,9 @@ static int check_compatibility(TypeChecker *tc, Type *target, Type *value, Token
     }
 
     if (!is_call_arg && resolved_target->kind == TYPE_POINTER &&
-        resolved_value->kind == TYPE_POINTER)
+        !tc_check_stored_depth(tc, resolved_target->lifetime_depth, value, t))
     {
-        // Higher depth = shorter scope.
-        if (resolved_target->lifetime_depth < resolved_value->lifetime_depth)
-        {
-            char msg[MAX_ERROR_MSG_LEN];
-            snprintf(msg, sizeof(msg),
-                     "Escape analysis error: pointer assigned to a location that outlives it");
-            const char *hints[] = {"The source pointer belongs to a child scope and will become "
-                                   "invalid when that scope ends.",
-                                   "Consider copying the value instead of taking a reference.",
-                                   NULL};
-            tc_escape_error(tc, t, msg, hints);
-            return 0;
-        }
+        return 0;
     }
 
     // Fast path: exact match (the MISRA pointer checks ran above)
@@ -1469,6 +1506,17 @@ static int check_compatibility(TypeChecker *tc, Type *target, Type *value, Token
     return 0;
 }
 
+// Whether `value` is an array literal, or a ternary that has one in a branch.
+static int may_be_array_literal(ASTNode *value)
+{
+    if (value->kind == NODE_TERNARY)
+    {
+        return may_be_array_literal(value->ternary.true_expr) ||
+               may_be_array_literal(value->ternary.false_expr);
+    }
+    return value->kind == NODE_EXPR_ARRAY_LITERAL;
+}
+
 // An array literal where the pointer `target` is expected, anywhere but as an argument of a
 // call: the pointer would keep the address of an array that no variable holds. An argument's
 // array lives until the call returns, in C and in C++; no other one does in both.
@@ -1494,9 +1542,9 @@ int check_type_compatibility(TypeChecker *tc, Type *target, Type *value, Token t
     {
         return 0;
     }
-    if (target && value && value_node && value_node->kind == NODE_EXPR_ARRAY_LITERAL)
+    if (target && value && value_node)
     {
-        if (!is_call_arg && pointee_of(resolve_alias(target)))
+        if (!is_call_arg && pointee_of(resolve_alias(target)) && may_be_array_literal(value_node))
         {
             report_literal_kept_by_pointer(tc, target, t);
             return 0;
