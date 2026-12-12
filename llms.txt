@@ -1,7 +1,7 @@
 # Zen C for an agent that knows C
 
 Zen C compiles to C. This file lists what differs from C, for zc 0.5.2 (zenc-hotreload
-hotreload-v0.5.2-5). Every example here compiles. Read it whole; do not guess syntax from
+hotreload-v0.5.2-6). Every example here compiles. Read it whole; do not guess syntax from
 Rust or from older Zen C. `make install` puts this file in `<prefix>/share/zenc/`, beside
 `std/` (the directory `zc --paths` lists last). In a checkout, tests/language/ shows what
 the compiler accepts.
