@@ -52,6 +52,26 @@ static const char *program_file(const char *outfile, char *buf, size_t size)
     return outfile;
 }
 
+// The name a build gives the program of `-o outfile`. On Windows a program is NAME.exe: gcc's
+// linker adds the .exe to an output without one, tcc doesn't, and Windows then won't run it
+// (`zc run`, which runs NAME.exe). Returns `outfile`, or NAME.exe in `buf`. The build and the
+// cache of --incremental, which is named after the program, both take the name from here.
+static const char *program_output_name(const ZenCompiler *compiler, const char *outfile, char *buf,
+                                       size_t size)
+{
+    const char *sep = z_path_last_sep(outfile);
+    const char *base = sep ? sep + 1 : outfile;
+    const char *cc_flags = compiler->config.gcc_flags;
+    int links_program = !strstr(cc_flags, "-shared") && !strstr(cc_flags, "-c") &&
+                        !strstr(cc_flags, "-S") && !strstr(cc_flags, "-E");
+    if (z_is_windows() && links_program && !strchr(base, '.') && strlen(outfile) + 5 < size)
+    {
+        snprintf(buf, size, "%s.exe", outfile);
+        return buf;
+    }
+    return outfile;
+}
+
 // Writes --depfile's file, once every input has been read. `target` is the file zc was asked
 // for, which the build system knows. Returns non-zero, with the error reported, if it could
 // not.
@@ -296,6 +316,10 @@ static int compile_in_context(ZenCompiler *compiler, ParserContext *ctx)
             char *base = z_basename(compiler->config.input_file);
             planned_output = z_strip_ext(base);
         }
+        // The cache read here is named after the program, as the one the build writes.
+        char planned_exe[1024];
+        planned_output =
+            program_output_name(compiler, planned_output, planned_exe, sizeof(planned_exe));
         incremental_choose_clean_units(compiler, ctx, planned_output);
         ctx->skips_declaration = incremental_skips_declaration;
         incremental_start_recording(compiler, ctx);
@@ -385,20 +409,8 @@ static int compile_in_context(ZenCompiler *compiler, ParserContext *ctx)
     // codegen writes only the function bodies the program reaches.
     const char *outfile = compiler->config.output_file ? compiler->config.output_file
                                                        : (z_is_windows() ? "a.exe" : "a.out");
-    // On Windows a program is NAME.exe: gcc's linker adds the .exe to an output without one,
-    // tcc doesn't, and Windows then won't run it (`zc run`, which runs NAME.exe).
     char exe_out[1024];
-    const char *out_sep = z_path_last_sep(outfile);
-    const char *out_base = out_sep ? out_sep + 1 : outfile;
-    const char *cc_flags = compiler->config.gcc_flags;
-    int links_program = !strstr(cc_flags, "-shared") && !strstr(cc_flags, "-c") &&
-                        !strstr(cc_flags, "-S") && !strstr(cc_flags, "-E");
-    if (z_is_windows() && links_program && !strchr(out_base, '.') &&
-        strlen(outfile) + 5 < sizeof(exe_out))
-    {
-        snprintf(exe_out, sizeof(exe_out), "%s.exe", outfile);
-        outfile = exe_out;
-    }
+    outfile = program_output_name(compiler, outfile, exe_out, sizeof(exe_out));
     ArgList compile_args;
     arg_list_init(&compile_args);
     int compiles_c = !compiler->config.mode_transpile && (!backend || backend->needs_cc);
