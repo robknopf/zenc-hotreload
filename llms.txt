@@ -127,6 +127,11 @@ means no function named `f`.
     }
     extern fn c_helper(x: c_int) -> c_int;   // declare what `raw` or another C file defines
 
+zc does not know the fields of a struct declared in a C header. Write the type of a `let` that
+takes a pointer from one, or `.` does not become `->` and the C does not compile:
+
+    let m: Fighter* = &rules.all[id];   // C: Fighter* all; then `m.health = 0;` works
+
 ## Strings, printing, defer
 
     let line = f"{name} has {hp} hp";   // a `char*` in a static buffer of that line: no
