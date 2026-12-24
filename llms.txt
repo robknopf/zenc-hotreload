@@ -98,6 +98,10 @@ Casts as in C: `(int)f`, `(u32)h`, `(const u8*)s`, `(Entity*)malloc(sizeof(Entit
 literal is an `int`: write `(i64)1 << 40`. `0.1f` is an `f32`; `0.1` is an `f64`, and
 `x * 0.1` of an `f32` is computed in `f64`, as in C.
 
+An `if`, a `match` or a `? :` with an integer in one branch and a float in another is a float
+here. Stock Zen C 0.5 cuts an `if` or a `match` to the type of the first branch without a word,
+and 0.6 rejects most of these: write the float as one, `if c { 1.0 } else { x }`.
+
 ## Reserved words
 
 These cannot name a variable, field, parameter or function, and several are common C names:
