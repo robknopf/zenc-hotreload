@@ -89,8 +89,14 @@ the array in a variable and use `&a[0]`.
     for _ in 0..3 { }                   // repeat 3 times (`repeat` was removed)
 
 Operators as in C (`+=`, `++`, `&&`, `||`, `!`, `? :`, bit operators); `and`, `or`, `not`
-also work. Casts as in C: `(int)f`, `(u32)h`, `(const u8*)s`, `(Entity*)malloc(sizeof(Entity))`.
-An integer literal is an `int`: write `(i64)1 << 40`.
+also work. Precedence, tightest first: `* / %`, `+ -`, `<< >>`, `&`, `^`, `|`, comparisons,
+`&&`, `||`. One difference from C: `a & b == c` is `(a & b) == c`, as in Rust. Stock Zen C
+(without this fork's patches) reads `<< >> & ^ |` at the level of `+ -`, left to right, so
+code that must build with both needs parentheses: `s | (bit << 7)`.
+
+Casts as in C: `(int)f`, `(u32)h`, `(const u8*)s`, `(Entity*)malloc(sizeof(Entity))`. An integer
+literal is an `int`: write `(i64)1 << 40`. `0.1f` is an `f32`; `0.1` is an `f64`, and
+`x * 0.1` of an `f32` is computed in `f64`, as in C.
 
 ## Reserved words
 
