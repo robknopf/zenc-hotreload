@@ -1,0 +1,30 @@
+// A field renamed in a block on the heap: its value is kept, and a pointer to the field
+// (or into it), from the host's block or another block, follows it to its new name.
+import "std/io.zc"
+import "std/mem.zc"
+struct Pos { x: f32; y: f32; }
+struct Enemy { next: Enemy*; pos: Pos; mana: int; }
+struct Watch { value: int*; y: f32*; }
+struct State { started: bool; enemies: Enemy*; mana: int*; watch: Watch*; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if !state.started {
+        state.started = true;
+        state.enemies = alloc_n<Enemy>(3);
+        for i in 0..3 {
+            state.enemies[i].mana = 10 + i;
+            state.enemies[i].pos.y = 0.5;
+            state.enemies[i].next = &state.enemies[(i + 1) % 3];
+        }
+        state.mana = &state.enemies[1].mana;
+        state.watch = alloc<Watch>();
+        state.watch.value = &state.enemies[2].mana;
+        state.watch.y = &state.enemies[2].pos.y;
+    }
+    *state.mana = *state.mana + 100;
+    *state.watch.value = *state.watch.value + 1000;
+    *state.watch.y = *state.watch.y + 1.0;
+    let same: bool = state.mana == &state.enemies[1].mana && state.watch.value == &state.enemies[2].mana &&
+                     state.watch.y == &state.enemies[2].pos.y && state.enemies[2].next == state.enemies;
+    println(f"{state.enemies[0].mana} {state.enemies[1].mana} {state.enemies[2].mana} y {state.enemies[2].pos.y} pointers follow {same}");
+}

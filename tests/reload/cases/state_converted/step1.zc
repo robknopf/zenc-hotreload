@@ -1,5 +1,5 @@
 // What moving does with fields whose type or shape changed: numbers converted, arrays
-// grown or shrunk, a renamed field dropped and added, a stored enum variant that is gone
+// grown or shrunk, a renamed field kept, a stored enum variant that is gone
 // not carried, a field retyped to a struct not carried. The reload lists each.
 import "std/io.zc"
 enum Mode { Walk, Run, Fly }

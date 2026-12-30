@@ -1,0 +1,18 @@
+--- step 1
+version 1: state 1 enemy 10
+--- step 2
+reload: changes in version 2:
+reload:   Enemy: mana renamed to health
+reload:   State: mana renamed to health
+reload: moved the state (State) to the new layout: mana renamed to health
+reload: moved the heap: 1 block to the new layout, 2 pointers to it, keeping 4 bytes of old blocks (4 bytes in all): state.enemy->mana renamed to health
+version 2: state 2 enemy 20
+(crashed)
+version 1: state 2 enemy 20
+--- step 3
+reload: changes in version 2:
+reload:   Enemy: mana renamed to health
+reload:   State: mana renamed to health
+reload: moved the state (State) to the new layout: mana renamed to health
+reload: moved the heap: 1 block to the new layout, 2 pointers to it, keeping 4 bytes of old blocks (4 bytes in all): state.enemy->mana renamed to health
+version 3: state 3 enemy 30

@@ -1,0 +1,28 @@
+--- step 1
+hp 0 mp 0 speed 0.000000 low 0 whole 0
+--- step 2
+reload: changes in version 2:
+reload:   State: speed renamed to velocity, health added at byte 0, mana added at byte 4, hp removed, mp removed
+reload: moved the state (State) to the new layout: health added, mana added, speed renamed to velocity, low (a bit-field) not carried, hp dropped (if it was renamed, to what isn't known: 2 of type int32_t gone, 2 added), mp dropped (if it was renamed, to what isn't known: 2 of type int32_t gone, 2 added)
+health 0 mana 0 velocity 1.500000 low 0 whole 9
+--- step 3
+reload: changes in version 3:
+reload:   State: size 24 -> 32 bytes, vigor added at byte 4, luck added at byte 8, velocity moved from byte 8 to 12, either moved from byte 16 to 24, mana removed
+reload: moved the state (State) to the new layout: vigor added, luck added, low (a bit-field) not carried, mana dropped (if it was renamed, to what isn't known: 1 of type int32_t gone, 2 added)
+health 1 vigor 0 luck 0 velocity 1.500000 low 0 whole 9
+--- step 4
+reload: changes in version 4:
+reload:   State: size 32 -> 24 bytes, chance added at byte 4, velocity moved from byte 12 to 8, either moved from byte 24 to 16, vigor removed, luck removed
+reload: moved the state (State) to the new layout: chance added, low (a bit-field) not carried, vigor dropped (if it was renamed, to what isn't known: 2 of type int32_t gone, 1 added), luck dropped (if it was renamed, to what isn't known: 2 of type int32_t gone, 1 added)
+health 1 chance 0 velocity 1.500000 low 0 whole 9
+--- step 5
+reload: changes in version 5:
+reload:   State: chance renamed to odds, tiny added (3 bits), low removed
+reload: moved the state (State) to the new layout: chance renamed to odds, tiny added, low dropped
+health 1 odds 2 velocity 1.500000 tiny 0 whole 9
+--- step 6
+reload: changes in version 6:
+reload:   Either: count added at byte 0, whole removed
+reload:   State: size 24 -> 32 bytes, luck added at byte 8, velocity moved from byte 8 to 16, either moved from byte 16 to 24, odds removed
+reload: moved the state (State) to the new layout: luck added, tiny (a bit-field) not carried, either (a union) changed, not carried, odds dropped
+health 1 luck 0 velocity 1.500000 tiny 0 count 0

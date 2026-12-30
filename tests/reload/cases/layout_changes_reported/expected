@@ -18,7 +18,7 @@ Fresh changed: yes
 two
 --- step 3
 reload: changes in version 3:
-reload:   State: total added at byte 0, count removed
+reload:   State: count renamed to total
 reload:   also changed: Wrap (holds State)
 State changed: yes
 Wrap changed: yes

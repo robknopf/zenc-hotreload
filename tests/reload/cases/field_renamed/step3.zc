@@ -1,0 +1,22 @@
+// A renamed field keeps its value: one field gone and one of the same type added is the same
+// field. In the host's block, a global and a static local, whose initial values name the
+// field too (naming it anew doesn't edit them).
+// Renamed again in the next reload, moved after gems, with a field of another type added
+// (level) and one dropped (extra).
+import "std/io.zc"
+struct State { started: bool; level: i64; gems: u8; vigor: int; }
+struct Player { vigor: int; speed: f32; }
+let player: Player = Player { vigor: 5, speed: 1.5 };
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    static let best: Player = Player { vigor: 100, speed: 0.5 };
+    if !state.started {
+        state.started = true;
+        state.vigor = 40;
+        state.gems = 7;
+    }
+    state.vigor = state.vigor + 1;
+    player.vigor = player.vigor + 1;
+    best.vigor = best.vigor + 1;
+    println(f"state {state.vigor} gems {state.gems} player {player.vigor} speed {player.speed} best {best.vigor}");
+}

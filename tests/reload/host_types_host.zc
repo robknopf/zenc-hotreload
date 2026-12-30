@@ -79,6 +79,12 @@ fn main(argc: int, argv: char**) -> int {
     check("a different type is not loaded", !code.build());
     check("and counted as refused", code.refused() == 1);
     check("the version running stays", code.version() == 1 && get_b(&s) == 2);
+
+    // A field renamed in the module's alone, with the same layout: the host's still has its
+    // old name, so it isn't loaded either.
+    module_src(src, 1024, "    c: int;\n    b: int;\n");
+    put(main_zc, src);
+    check("a renamed field is a different type", !code.build() && code.version() == 1);
     code.free();
 
     // At the first build too: nothing loads.

@@ -1,0 +1,21 @@
+// A renamed field keeps its value: one field gone and one of the same type added is the same
+// field. In the host's block, a global and a static local, whose initial values name the
+// field too (naming it anew doesn't edit them).
+// Renamed, and the global's initial value edited too: it takes the new value.
+import "std/io.zc"
+struct State { started: bool; level: i64; gems: u8; power: int; }
+struct Player { power: int; speed: f32; }
+let player: Player = Player { power: 9, speed: 1.5 };
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    static let best: Player = Player { power: 100, speed: 0.5 };
+    if !state.started {
+        state.started = true;
+        state.power = 40;
+        state.gems = 7;
+    }
+    state.power = state.power + 1;
+    player.power = player.power + 1;
+    best.power = best.power + 1;
+    println(f"state {state.power} gems {state.gems} player {player.power} speed {player.speed} best {best.power}");
+}

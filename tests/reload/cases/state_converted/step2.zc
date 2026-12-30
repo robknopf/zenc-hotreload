@@ -1,5 +1,5 @@
 // What moving does with fields whose type or shape changed: numbers converted, arrays
-// grown or shrunk, a renamed field dropped and added, a stored enum variant that is gone
+// grown or shrunk, a renamed field kept, a stored enum variant that is gone
 // not carried, a field retyped to a struct not carried. The reload lists each.
 // count: int to f64; ratio: f32 to f64; grow: 2 to 4 elements; shrink: 4 to 2; old_name
 // renamed new_name; Fly removed from Mode; where: int to Pos.

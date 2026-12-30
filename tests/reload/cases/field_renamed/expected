@@ -1,0 +1,35 @@
+--- step 1
+state 41 gems 7 player 6 speed 1.500000 best 101
+--- step 2
+reload: changes in version 2:
+reload:   Player: mana renamed to health
+reload:   State: mana renamed to health
+reload:   globals: player's type Player changed, _zs_reload_step_best's type Player changed
+reload: moved the globals: player.mana renamed to health, _zs_reload_step_best.mana renamed to health
+reload: moved the state (State) to the new layout: mana renamed to health
+state 42 gems 7 player 7 speed 1.500000 best 102
+--- step 3
+reload: changes in version 3:
+reload:   Player: health renamed to vigor
+reload:   State: size 16 -> 24 bytes, alignment 4 -> 8, health renamed to vigor, level added at byte 8, gems moved from byte 12 to 16, vigor moved from byte 8 to 20, extra removed
+reload:   globals: player's type Player changed, _zs_reload_step_best's type Player changed
+reload: moved the globals: player.health renamed to vigor, _zs_reload_step_best.health renamed to vigor
+reload: moved the state (State) to the new layout: level added, health renamed to vigor, extra dropped
+state 43 gems 7 player 8 speed 1.500000 best 103
+--- step 4
+reload: changes in version 4:
+reload:   Player: vigor renamed to mana
+reload:   State: vigor renamed to mana
+reload:   globals: player's type Player changed, _zs_reload_step_best's type Player changed
+reload: moved the globals: player.vigor renamed to mana, _zs_reload_step_best.vigor renamed to mana
+reload: moved the state (State) to the new layout: vigor renamed to mana
+state 44 gems 7 player 9 speed 1.500000 best 104
+--- step 5
+reload: changes in version 5:
+reload:   Player: mana renamed to power
+reload:   State: mana renamed to power
+reload:   globals: player's type Player changed, _zs_reload_step_best's type Player changed
+reload: moved the globals: player.mana renamed to power, _zs_reload_step_best.mana renamed to power
+reload: moved the state (State) to the new layout: mana renamed to power
+reload: back to their initial values: player (initial value edited: (struct Player){.mana = 5, .speed = 1.5} to (struct Player){.power = 9, .speed = 1.5})
+state 45 gems 7 player 10 speed 1.500000 best 105

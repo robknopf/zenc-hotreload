@@ -29,7 +29,8 @@
 // Reloader (keep_state), keeps its contents. When an edit changes the layout of a type the
 // state is made of, the state is moved to the new layout: fields by name (in nested structs
 // and arrays too), enums by variant name, numbers converted to a new numeric type; a field
-// that is new is zero (a global, its initial value), and one that is gone is dropped. When
+// that is new is zero (a global, its initial value), and one that is gone is dropped, unless
+// it is the only one of its type gone and one of that type is new: it was renamed. When
 // the globals themselves change (one added, or retyped), the new version gets new storage
 // with the old values moved into it; a pointer to an old global then points at the old
 // storage, which stays.
@@ -2560,6 +2561,43 @@ raw {
         return NULL;
     }
 
+    // The field of `to` that field `f` of `from` is, where the two describe one type in two
+    // versions, either way round: the one of its name; or, in a struct, the one it was
+    // renamed to (or from), when `f` is the only field of its type that `to` doesn't have and
+    // exactly one of that type is in `to` alone. NULL if there is none. Everything that
+    // matches fields between two versions asks here, so that a value and the pointers to it
+    // go to the same place. A bit-field is never taken for a renamed one: it isn't carried.
+    //
+    // `gone` and `added`, if given: how many fields of f's type are in `from` alone and in
+    // `to` alone (0 if `f` is matched by name, or can't be a renamed one).
+    static const ZcMfField *zr_field_twin(const ZcMfType *from, const ZcMfField *f,
+                                          const ZcMfType *to, unsigned *gone, unsigned *added)
+    {
+        unsigned ngone = 0, nadded = 0;
+        const ZcMfField *twin = zr_field_named(to, zr_s(f->name));
+        if (!twin && !f->bits && from->kind == 1 && to->kind == 1)
+        {
+            for (unsigned i = 0; i < from->nfields; i++)
+            {
+                const ZcMfField *x = &from->fields[i];
+                if (!x->bits && !strcmp(zr_s(x->type), zr_s(f->type)) && !zr_field_named(to, zr_s(x->name)))
+                    ngone++;
+            }
+            for (unsigned i = 0; i < to->nfields; i++)
+            {
+                const ZcMfField *y = &to->fields[i];
+                if (y->bits || strcmp(zr_s(y->type), zr_s(f->type)) || zr_field_named(from, zr_s(y->name)))
+                    continue;
+                nadded++;
+                twin = y;
+            }
+            if (ngone != 1 || nadded != 1) twin = NULL;
+        }
+        if (gone) *gone = ngone;
+        if (added) *added = nadded;
+        return twin;
+    }
+
     // Which container `t` is (0: none), and its element type, into `buf`.
     static int zr_container(const ZcMfType *t, char *buf, size_t size, const char **elem)
     {
@@ -2658,6 +2696,13 @@ raw {
         if (a->align != b->align)
             zr_mf_item(out, &first, "alignment %u -> %u", a->align, b->align);
 
+        // The fields renamed; below, each is one field, under its new name.
+        for (unsigned j = 0; j < a->nfields; j++)
+        {
+            const ZcMfField *y = zr_field_twin(a, &a->fields[j], b, NULL, NULL);
+            if (y && strcmp(zr_s(a->fields[j].name), zr_s(y->name)))
+                zr_mf_item(out, &first, "%s renamed to %s", zr_s(a->fields[j].name), zr_s(y->name));
+        }
         // Each field of the new version, in order. A run of fields that only moved, all by
         // the same number of bytes (everything after an added field, say), is one item:
         // shifted down (to higher offsets) or up.
@@ -2666,9 +2711,8 @@ raw {
         const ZcMfField *run_first = NULL, *run_last = NULL, *run_was = NULL;
         for (unsigned i = 0; i <= b->nfields; i++)
         {
-            const ZcMfField *y = i < b->nfields ? &b->fields[i] : NULL, *x = NULL;
-            for (unsigned j = 0; y && j < a->nfields && !x; j++)
-                if (strcmp(zr_s(a->fields[j].name), zr_s(y->name)) == 0) x = &a->fields[j];
+            const ZcMfField *y = i < b->nfields ? &b->fields[i] : NULL;
+            const ZcMfField *x = y ? zr_field_twin(b, y, a, NULL, NULL) : NULL;
             int only_moved = x && x->offset != y->offset && !strcmp(zr_s(x->type), zr_s(y->type)) &&
                              x->size == y->size && x->bits == y->bits;
             long long delta = only_moved ? (long long)y->offset - (long long)x->offset : 0;
@@ -2719,12 +2763,8 @@ raw {
                            y->bits);
         }
         for (unsigned j = 0; j < a->nfields; j++)
-        {
-            int kept = 0;
-            for (unsigned i = 0; i < b->nfields && !kept; i++)
-                kept = strcmp(zr_s(a->fields[j].name), zr_s(b->fields[i].name)) == 0;
-            if (!kept) zr_mf_item(out, &first, "%s removed", zr_s(a->fields[j].name));
-        }
+            if (!zr_field_twin(a, &a->fields[j], b, NULL, NULL))
+                zr_mf_item(out, &first, "%s removed", zr_s(a->fields[j].name));
         for (unsigned i = 0; i < b->nvariants; i++)
         {
             const ZcMfVariant *y = &b->variants[i], *x = NULL;
@@ -2865,9 +2905,9 @@ raw {
     // ---- Moving state to a new layout -------------------------------------------------
     //
     // When a type the program's state is made of changes, the state's bytes are moved to the
-    // new layout using both versions' manifests: fields by name (into nested structs too),
-    // arrays element by element, enums by variant name, numbers converted to a new numeric
-    // type. A field that is new keeps what the destination already holds (zero, or a
+    // new layout using both versions' manifests: fields by name, or the name they were
+    // renamed to (zr_field_twin), into nested structs too, arrays element by element, enums by
+    // variant name, numbers converted to a new numeric type. A field that is new keeps what the destination already holds (zero, or a
     // global's initial value). Pointers are copied as they are: those into the heap's blocks
     // that move are pointed at the new ones afterwards, and those that can't be are refused
     // ("The heap", below).
@@ -3087,12 +3127,18 @@ raw {
         for (unsigned i = 0; i < nt->nfields; i++)
         {
             const ZcMfField *nf = &nt->fields[i];
-            const ZcMfField *of = zr_field_find(ot, zr_s(nf->name));
+            const ZcMfField *of = zr_field_twin(nt, nf, ot, NULL, NULL);
             snprintf(sub, sizeof sub, "%s%s%s", path, zr_field_dot(path), zr_s(nf->name));
             if (!of)
             {
                 zr_move_note(mv, sub, "added");
                 continue;
+            }
+            if (strcmp(zr_s(of->name), zr_s(nf->name)))
+            {
+                char was[512];
+                snprintf(was, sizeof was, "%s%s%s", path, zr_field_dot(path), zr_s(of->name));
+                zr_move_note(mv, was, "renamed to %s", zr_s(nf->name));
             }
             if (of->bits || nf->bits)
             {
@@ -3104,11 +3150,17 @@ raw {
             zr_move_value(mv, sub, zr_s(of->type), of->size, src + of->offset, zr_s(nf->type),
                           nf->size, dst + nf->offset, depth + 1);
         }
-        for (unsigned j = 0; j < ot->nfields; j++)
+        for (unsigned j = 0; mv->notes && j < ot->nfields; j++)
         {
-            if (zr_field_find(nt, zr_s(ot->fields[j].name))) continue;
-            snprintf(sub, sizeof sub, "%s%s%s", path, zr_field_dot(path), zr_s(ot->fields[j].name));
-            zr_move_note(mv, sub, "dropped");
+            const ZcMfField *of = &ot->fields[j];
+            unsigned gone = 0, added = 0;
+            if (zr_field_twin(ot, of, nt, &gone, &added)) continue;
+            snprintf(sub, sizeof sub, "%s%s%s", path, zr_field_dot(path), zr_s(of->name));
+            if (added)
+                zr_move_note(mv, sub, "dropped (if it was renamed, to what isn't known: %u of type "
+                             "%s gone, %u added)", gone, zr_s(of->type), added);
+            else
+                zr_move_note(mv, sub, "dropped");
         }
     }
 
@@ -3656,7 +3708,7 @@ raw {
             const ZcMfField *of = &ot->fields[i];
             if (of->bits || off < of->offset || off >= (unsigned long)of->offset + of->size)
                 continue;
-            const ZcMfField *nf = zr_field_find(nt, zr_s(of->name));
+            const ZcMfField *nf = zr_field_twin(ot, of, nt, NULL, NULL);
             if (!nf || nf->bits) return -1;
             if (strcmp(zr_s(of->type), zr_s(nf->type)) != 0) // retyped: its start only
                 return off == of->offset ? (long)nf->offset : -1;
@@ -6333,6 +6385,68 @@ raw {
         }
     }
 
+    // Two versions' C text of an initial value are the same, but for fields renamed between
+    // them (zr_field_twin): "(struct Player){.mana = 5}" and "(struct Player){.health = 5}".
+    static int zr_same_init(const ZcManifest *om, const ZcManifest *nm, const char *was, const char *is)
+    {
+        const ZcMfType *ot[64], *nt[64]; // of each literal that is open
+        int depth = 0;
+        char last = 0;                   // the last character that isn't a space
+        const char *paren = NULL;        // the last '(': a literal's type is after it
+        char name[256];
+        for (const char *a = was, *b = is;; a++, b++)
+        {
+            if (*a != *b) return 0;
+            if (!*a) return 1;
+            if (*a == '"' || *a == '\'')
+            {
+                char quote = *a;
+                do
+                {
+                    int escaped = *a == '\\';
+                    a++, b++;
+                    if (*a != *b || !*a) return 0;
+                    if (escaped) { a++, b++; if (*a != *b || !*a) return 0; }
+                } while (*a != quote);
+            }
+            else if (*a == '(') paren = a;
+            else if (*a == '{')
+            {
+                if (depth < 64)
+                {
+                    ot[depth] = nt[depth] = NULL;
+                    if (last == ')' && paren)
+                    {
+                        const char *t = paren + 1;
+                        if (!strncmp(t, "struct ", 7)) t += 7;
+                        snprintf(name, sizeof name, "%.*s", (int)strcspn(t, ")"), t);
+                        ot[depth] = zr_mf_find(om, name);
+                        nt[depth] = zr_mf_find(nm, name);
+                    }
+                }
+                depth++;
+            }
+            else if (*a == '}') depth -= depth > 0;
+            else if (*a == '.' && (last == '{' || last == ','))
+            {
+                // A field's name, as C writes one: up to the space or '=' after it.
+                size_t la = strcspn(a, " ="), lb = strcspn(b, " =");
+                if (la != lb || memcmp(a, b, la))
+                {
+                    const ZcMfType *o = depth && depth <= 64 ? ot[depth - 1] : NULL;
+                    const ZcMfType *n = depth && depth <= 64 ? nt[depth - 1] : NULL;
+                    snprintf(name, sizeof name, "%.*s", (int)la - 1, a + 1);
+                    const ZcMfField *f = o && n ? zr_field_named(o, name) : NULL;
+                    const ZcMfField *g = f ? zr_field_twin(o, f, n, NULL, NULL) : NULL;
+                    if (!g || strlen(zr_s(g->name)) != lb - 1 || memcmp(zr_s(g->name), b + 1, lb - 1))
+                        return 0;
+                    a += la - 1, b += lb - 1;
+                }
+            }
+            if (*a != ' ') last = *a;
+        }
+    }
+
     // Globals back to their initial value: those marked @reset_on_reload, on every reload,
     // and those whose initial value was edited (as hotreload-hx does: an edited initial value
     // is taken to be what was meant). Each is listed in `log`.
@@ -6350,7 +6464,7 @@ raw {
             }
             const ZcMfGlobal *was = zr_global_find(r->types_prev->globals, r->types_prev->nglobals, g->name);
             int marked = g->flags & 1;
-            int edited = was && strcmp(zr_s(was->init), zr_s(g->init)) != 0;
+            int edited = was && !zr_same_init(r->types_prev, r->types_now, zr_s(was->init), zr_s(g->init));
             if (!marked && !edited) continue;
             if (g->init_value) memcpy(g->addr, g->init_value, g->size);
             else memset(g->addr, 0, g->size);
@@ -7207,9 +7321,10 @@ impl Reloader {
     /// The block of `size` bytes the host passes to the module's functions, the same one
     /// every time. Its type is what the functions the host looked up (symbol()) take a
     /// pointer to. When a reload changes that type, the block's contents are moved to the
-    /// new layout in place: fields by name, enums by variant name, numbers converted, a new
-    /// field zero. A version whose state can't be moved (a pointer to a type that changed,
-    /// a type that no longer fits in `size`) is not loaded, and the reload says why.
+    /// new layout in place: fields by name (or their new one, if renamed), enums by variant
+    /// name, numbers converted, a new field zero. A version whose state can't be moved (a
+    /// pointer to a type that changed, a type that no longer fits in `size`) is not loaded,
+    /// and the reload says why.
     fn keep_state(self, state: void*, size: usize) { zr_keep_state(self.handle, state, size); }
 
     /// Don't load a version in which the type `type_name` (its C name) changed, itself or

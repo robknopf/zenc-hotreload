@@ -1,0 +1,16 @@
+// Fields that may have been renamed, where which became which can't be told: more than one of
+// a type gone or added in one edit. They are dropped and added, and the reload says why. One
+// of another type, renamed in the same edit, is still carried.
+// A bit-field renamed too: chance is still the one int gone, and odds the one added.
+import "std/io.zc"
+union Either { whole: i64; real: f64; }
+struct State { health: int; odds: int; velocity: f32; tiny: int:3; either: Either; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    println(f"health {state.health} odds {state.odds} velocity {state.velocity} tiny {state.tiny} whole {state.either.whole}");
+    state.either.whole = 9;
+    state.health = 1;
+    state.odds = 2;
+    state.velocity = 1.5;
+    state.tiny = 4;
+}

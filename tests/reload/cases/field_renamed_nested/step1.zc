@@ -1,0 +1,31 @@
+// A field renamed in a struct held by value: in an array, an enum's payload, a Vec's buffer,
+// and a global's initial value (whose text names the field; the string in it doesn't).
+// And a renamed field whose own type changed layout in the same edit: it is moved to that.
+import "std/io.zc"
+import "std/vec.zc"
+struct Pos { x: f32; y: f32; }
+struct Rock { id: i64; size: int; }
+enum Held { Nothing, One(Rock), Two(int, int) }
+struct State { started: bool; pos: Pos; rocks: Rock[3]; held: Held; bag: Vec<Rock>; }
+struct Boss { name: char*; rock: Rock; crew: Rock[2]; }
+let boss: Boss = Boss { name: "a \"boss\" {{.size = 1}}", rock: Rock { id: 1, size: 5 },
+                        crew: [Rock { id: 2, size: 6 }, Rock { id: 3, size: 7 }] };
+fn rock(id: i64, n: int) -> Rock { return Rock { id: id, size: n }; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if !state.started {
+        state.started = true;
+        state.pos = Pos { x: 1.5, y: 2.5 };
+        for i in 0..3 { state.rocks[i] = rock(i, 10 + i); }
+        state.held = Held::One(rock(7, 70));
+        state.bag = Vec<Rock>::new();
+        state.bag.push(rock(8, 80));
+        state.bag.push(rock(9, 90));
+    }
+    let held = 0;
+    match state.held { Held::One(r) => { held = r.size; }, _ => {}, }
+    boss.rock.size = boss.rock.size + 1;
+    boss.crew[1].size = boss.crew[1].size + 1;
+    println(f"boss {boss.rock.size} {boss.crew[0].size} {boss.crew[1].size}");
+    println(f"at {state.pos.x},{state.pos.y} rocks {state.rocks[0].size} {state.rocks[1].size} {state.rocks[2].size} held {held} bag {state.bag.get(0).size} {state.bag.get(1).size}");
+}

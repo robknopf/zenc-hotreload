@@ -1,0 +1,15 @@
+--- step 1
+boss 6 6 8
+at 1.500000,2.500000 rocks 10 11 12 held 70 bag 80 90
+--- step 2
+reload: changes in version 2:
+reload:   Pos: size 8 -> 12 bytes, z added at byte 0, 2 fields shifted down 4 bytes (x to y)
+reload:   Rock: size renamed to weight
+reload:   State: pos renamed to at, at resized from 8 to 12 bytes
+reload:   also changed: Boss (holds Rock), Held (holds Rock), Option<Rock> (holds Rock), Vec<Rock> (holds Rock)
+reload:   globals: boss's type Boss changed
+reload: moved the globals: boss.rock.size renamed to weight, boss.crew[].size renamed to weight
+reload: moved the state (State) to the new layout: pos renamed to at, at.z added, rocks[].size renamed to weight, held(One).size renamed to weight
+reload: moved the heap: 1 block to the new layout, 1 pointer to it, keeping 128 bytes of old blocks (128 bytes in all): state.bag.data[].size renamed to weight
+boss 7 6 9
+at 1.500000,2.500000 z 0 rocks 10 11 12 held 70 bag 80 90

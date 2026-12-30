@@ -1,0 +1,12 @@
+--- step 1
+10 111 1012 y 1.500000 pointers follow true
+--- step 2
+reload: changes in version 2:
+reload:   Enemy: mana renamed to health
+reload: moved the heap: 1 block to the new layout, 7 pointers to it, keeping 72 bytes of old blocks (72 bytes in all): state.enemies[].mana renamed to health
+10 211 2012 y 2.500000 pointers follow true
+--- step 3
+reload: changes in version 3:
+reload:   Enemy: size 24 -> 32 bytes, pos renamed to at, health renamed to vigor, tag added at byte 0, 3 fields shifted down 8 bytes (next to vigor)
+reload: moved the heap: 1 block to the new layout, 7 pointers to it, keeping 72 bytes of old blocks (144 bytes in all): state.enemies[].tag added, state.enemies[].pos renamed to at, state.enemies[].health renamed to vigor
+10 311 3012 y 3.500000 pointers follow true
