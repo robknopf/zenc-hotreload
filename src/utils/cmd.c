@@ -648,7 +648,8 @@ void arg_list_add_fmt(ArgList *list, const char *fmt, ...)
 
 void write_reload_build_args(ZenCompiler *compiler, const char *path)
 {
-    ArgList list = {0};
+    ArgList list;
+    arg_list_init(&list);
     add_include_paths(&list, compiler);
     arg_list_add_from_string(&list, compiler->cflags);
     arg_list_add_from_string(&list, compiler->link_flags);
