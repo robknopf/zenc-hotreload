@@ -142,9 +142,12 @@ Each is explained, with what to do about it, in the section named.
   defines a type the host defines too, differently ("What a reload refuses").
 - **The heap** is moved when std/mem.zc allocated it (`alloc<T>`, `alloc_n<T>`, every
   std container): only the blocks the state reaches ("The heap").
-- **Not carried, left at zero:** a renamed field (dropped and added), a field changed to
-  a type that isn't a number, an enum value whose variant is gone, bit-fields, unions and
-  vector types that changed ("Values that are not carried").
+- **A renamed field** keeps its value if it's the only one of its type renamed in that edit.
+  A field removed and another of the same type added look like a rename, so the new one gets
+  the old one's value ("Layout changes").
+- **Not carried, left at zero:** fields renamed where which became which can't be told, a
+  field changed to a type that isn't a number, an enum value whose variant is gone,
+  bit-fields, unions and vector types that changed ("Values that are not carried").
 - **Stale once its version is released:** a pointer into a version's own C data (a C
   `static` in a `raw` block, a const table of pointers): a fault, rolled back inside
   `call()`. Linked `.c` files and the host's libraries aren't affected ("What an old version
@@ -306,7 +309,8 @@ Not yet: `--misra` (an error with `--reload`), and C++ output.
   moved there; one retyped to another numeric type is converted [`globals_change`]. A
   pointer to its old storage still reads the old value.
 - **A global whose initial value you edit takes the new value**: that is taken to be
-  what you meant. The others keep theirs [`initial_value_edited`].
+  what you meant. The others keep theirs [`initial_value_edited`]. A field renamed in the
+  initial value as in its type isn't an edit of it [`field_renamed`].
 - **`@reset_on_reload`** on a global puts it back to its initial value on every reload,
   for anything derived from code, like a cache [`reset_on_reload`].
 - **A function's `static` locals** keep their values like globals [`static_locals_kept`].
@@ -338,6 +342,22 @@ to the new layout:
 - **Fields by name**, into nested structs too. A new field is zero (in a global, its
   initial value); one that is gone is dropped [`struct_field_inserted`],
   [`global_type_changed`], [`global_struct_grows`].
+- **A renamed field keeps its value**: when exactly one field of a type is gone from a
+  struct and exactly one of that type is new, they are taken to be the same field, wherever
+  it is in the struct and whatever fields of other types come or go in the same edit
+  [`field_renamed`]. That holds in nested structs, arrays, enum payloads and containers, and
+  when the field's own type changed layout too: its value is moved to that
+  [`field_renamed_nested`]. A pointer to a field on the heap follows it to its new name
+  [`field_renamed_heap`].
+  - **Not when which became which can't be told**: with two of a type gone, or two added, none
+    is matched. They are dropped and added, and the reload says why
+    [`field_renamed_ambiguous`]. Rename one at a time, saving after each, to keep them.
+  - **Removing `hp: int` and adding `gold: int` in one edit looks the same as a rename**, so
+    `gold` starts with `hp`'s value. The reload prints `hp renamed to gold`. If that isn't
+    what you meant, remove the one, save, then add the other.
+  - The type must be the same: a field renamed and retyped in one edit is dropped and added
+    (so is one whose own type was renamed). Bit-fields and a union's members are never
+    matched [`field_renamed_ambiguous`].
 - **Arrays element by element**: a shorter array drops the last elements; in a longer
   one the new elements are zero (in a global, its initial value) [`state_converted`].
 - **Enums by variant name**, so inserting or reordering variants keeps a stored value's
@@ -365,8 +385,8 @@ state reaches:
 - A block of a type whose layout changed is **rebuilt** in a new block, its elements
   moved as in "Layout changes". Every pointer into it, wherever it is, is pointed at the
   same element and the same field in the new block: to an element, into its middle, to
-  a field (by name), one past the end, or a `void*` [`heap_moved`]. A ring of pointers,
-  or a Node that points to itself, is moved once.
+  a field (by name, or its new name [`field_renamed_heap`]), one past the end, or a `void*`
+  [`heap_moved`]. A ring of pointers, or a Node that points to itself, is moved once.
 - A block whose layout didn't change stays where it is; pointers in it are changed in
   place.
 - Memory `std/mem.zc` didn't allocate is read, never written, as one value of the type
@@ -481,7 +501,8 @@ reload: version 2 crashed (SIGSEGV, a bad memory access); back to version 1. Wha
   that reload [`crash_state_changed`].
 - The heap the reload moved goes back: the pointers it changed hold what they held, and
   the old blocks are the table's again; what the crashed version did to the new blocks
-  is gone with them [`crash_heap_moved`].
+  is gone with them [`crash_heap_moved`]. A field the reload renamed has its old name and
+  value again [`field_renamed_crash`].
 - The crashed version stays loaded (something may point into it); its functions run the
   version before's, where the call means the same.
 - The next save that loads replaces it, as usual.
@@ -515,10 +536,12 @@ The lines:
 | `changes in version N:` | the types and globals that changed, one type a line |
 | `added at byte N`, `moved from byte A to B`, `shifted down/up N bytes` | a field's offset in the new layout ("down" is toward higher offsets) |
 | `resized`, `retyped` | a field's size or type changed |
+| `mana renamed to health` | the one field of its type gone, and the one added: taken to be the same field, whose value is kept [`field_renamed`] |
 | `renumbered from A to B` | an enum variant's value changed |
 | `also changed: X (holds Y)` | X is the same, but holds a Y, which changed, by value |
 | `globals: ...` | globals added, removed, retyped, or whose type changed |
-| `moved the globals: ...`, `moved the state (T) to the new layout: ...` | what moving did that wasn't simply keeping a value: added, dropped, converted, not carried |
+| `moved the globals: ...`, `moved the state (T) to the new layout: ...` | what moving did that wasn't simply keeping a value: added, renamed, dropped, converted, not carried |
+| `hp dropped (if it was renamed, to what isn't known: 2 of type int32_t gone, 1 added)` | fields of `hp`'s type were added too, but which of them it became, if any, can't be told, so its value isn't moved [`field_renamed_ambiguous`] |
 | `back to their initial values: ...` | globals reset: `@reset_on_reload`, or an edited initial value |
 | `function pointers in the state: ...` | which now call the new code, and which still call the old, and why |
 | `old code still runs for: ...` | old functions that don't run the new code, and why: signature changed, a type they take or return changed, or gone |
@@ -593,7 +616,8 @@ value: for an enum, the variant numbered 0.
 - an enum value whose variant is gone;
 - a bit-field of a struct that changed;
 - a union or a vector type that changed (which member is in use isn't known);
-- a field renamed: it is a field dropped and a field added.
+- a renamed field, when more than one field of its type is gone or added in the same edit
+  [`field_renamed_ambiguous`]: each is a field dropped and a field added.
 
 **Things a reload doesn't do again.** It changes what the next call runs; it doesn't make
 that call. Code that has done its job, like `main`, a constructor, or the setup of the
