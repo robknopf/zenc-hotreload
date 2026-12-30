@@ -654,6 +654,23 @@ if printf '%s\n' "$out" | grep -q '^Hidden '; then
 fi
 check "--reload describes the module's types in _zc_manifest()" $manifest_ok
 [ $manifest_ok = 1 ] || printf '%s\n' "$out" | head -40
+# The end of the C lists what else the module is compiled with, for the Reloader: every
+# include directory and define given, however many.
+printf '//> cflags: -DRELOAD_ONE=1 -DRELOAD_TWO=2\nfn tick() { }\n' > "$workdir/reload_args.zc"
+args=()
+for i in $(seq 1 60); do
+    args+=("-Ireload_include_directory_$i")
+done
+"$ZC" transpile --reload "${args[@]}" -q "$workdir/reload_args.zc" -o "$workdir/reload_args.c" >/dev/null 2>&1
+args_ok=1
+for want in $(seq -f 'reload_include_directory_%g' 1 60) RELOAD_ONE=1 RELOAD_TWO=2; do
+    # (On Windows a directory is listed with its full path.)
+    if ! grep -qE -- "^zc-reload -[ID](.*/)?$want\$" "$workdir/reload_args.c"; then
+        args_ok=0
+        echo "    missing: $want"
+    fi
+done
+check "--reload lists every include directory and define of the module" $args_ok
 # A global is defined when the host compiles the module to own its globals, and extern
 # otherwise, so a later version can use the first one's storage.
 printf 'let count: int = 3;\nfn tick() { count = count + 1; }\n' > "$workdir/reload_global.zc"
