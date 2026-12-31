@@ -1,0 +1,8 @@
+// A global function pointer whose initial value is edited in version 2 is put back to it, and goes on
+// calling the newest function of that name once version 2 is gone.
+import "std/io.zc"
+fn one() -> int { return 101; }
+fn two() -> int { return 102; }
+let cb: fn*() -> int = one;
+@link_name("reload_step")
+fn reload_step(state: void*) { println(f"version 1: {cb()}"); }

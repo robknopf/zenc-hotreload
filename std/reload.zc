@@ -6004,6 +6004,7 @@ raw {
     // Through the value of C type `type` at `p`, every function pointer to an old function,
     // pointed at the new version's (manifest `m`). Each one moved, or kept, is noted in `log`.
     static int zr_stub_at(ZrReloader *r, void *addr);
+    static void *zr_stub_for(ZrReloader *r, const ZcManifest *m, const char *name, void *to);
 
     static void zr_repoint(ZrReloader *r, const ZcManifest *m, const char *path, const char *type,
                            unsigned char *p, unsigned size, FILE *log, int *n, int depth)
@@ -6036,6 +6037,19 @@ raw {
                 else fprintf(log, "%s still calls the old %s (%s)", path, st->name, zr_s(st->why));
                 return;
             }
+    #ifdef ZR_LOADER
+            // The new version's function itself: from an initial value copied before its
+            // references were to stubs (zr_reset_globals).
+            unsigned sym = fn && r->current.im && zl_in(r->current.im, (uint64_t)(uintptr_t)fn)
+                               ? zl_func_at(r->current.im, (uint64_t)(uintptr_t)fn)
+                               : 0;
+            if (sym)
+            {
+                fn = zr_stub_for(r, r->types_now, zl_name(r->current.im, sym), fn);
+                memcpy(p, &fn, sizeof fn);
+                return;
+            }
+    #endif
             const struct ZrFn *was = fn ? zr_fn_at(r, fn) : NULL;
             const ZcMfFunc *now = was ? zr_func_find(m, was->name) : NULL;
             if (!was || (now && now->addr == fn)) return;
