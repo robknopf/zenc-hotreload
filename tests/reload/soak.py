@@ -4,15 +4,17 @@
     python3 tests/reload/soak.py [--zc ./zc] [--iterations 300] [--seed N] [--cc cc]
 
 A module of eight functions (f0..f7, each returning its value plus helper()'s), a lambda kept
-as a closure, a global counter, a global struct whose layout changes (bag), a tally in the
-host's block and a literal kept from the first version. The first run stores a pointer to each function in the host's block. Each iteration makes one random edit
-(a function's value, helper's, the lambda's; a function's signature changed or back; a
-function removed or back; a second lambda like the kept one added or removed; the tally's
-field renamed; bag's fields around its count; now and then a syntax error; a new generation, whose first run stores the
-pointers and the closure again), sometimes in a version that changes bag's layout and
-crashes at the end of its run (half the time followed by the same one without the crash),
-reloads (soak_host.zc), runs the module, and checks what it prints against
-what the model says it must:
+as a closure, a global counter, a global struct whose layout changes (bag), one whose initial
+value is edited (level), one marked @reset_on_reload (cache), a tally in the host's block and a
+literal kept from the first version. The first run stores a pointer to each function in the
+host's block. Each iteration makes one random edit (a function's value, helper's, the lambda's;
+a function's signature changed or back; a function removed or back; a second lambda like the
+kept one added or removed; the tally's field renamed; bag's fields around its count; level's
+initial value; now and then a syntax error; a new generation, whose first run stores the
+pointers and the closure again), sometimes in a version that changes bag's layout or level's
+initial value and crashes at the end of its run (half the time followed by the same one without
+the crash), reloads (soak_host.zc), runs the module, and checks what it prints against what the
+model says it must:
 
   - a stored pointer follows its function while it keeps its signature; once it changes or
     is gone, it stays on the last one (copied out of its version), whose call to helper
@@ -22,9 +24,11 @@ what the model says it must:
   - the counter counts every run, across every reload, and so does the tally, whatever its
     field is called now, and so does bag's count, whatever is around it; the literal reads the
     same;
+  - level counts from its initial value, again when that is edited, and cache from the last
+    reload;
   - after a crash the version before runs, everything following it again, and the next reload
     starts from it: what the crashed run counted stays only where the reload that brought it
-    changed no layout (the counter, always).
+    changed no layout and reset no value (the counter, always; cache, never).
 
 And that memory stays bounded: from the 40th iteration on, resident memory grows by at most
 --max-growth-mb. Exits 1 on the first mismatch, with the seed to repeat it.
@@ -51,6 +55,8 @@ class Model:
         self.npads = 0               # how many were ever added: no name is used twice
         self.crash = False           # it crashes at the end of its run
         self.counter = self.tallied = self.bagged = 0  # what the module has counted
+        self.start = self.level = 0  # level's initial value, and what it has counted from it
+        self.cache = 0
         self.gen = 1                 # when the module's generation changes, it stores them again
         self.stored_gen = 0          # the generation the state has
 
@@ -64,6 +70,9 @@ class Model:
                "struct Bag { " + "".join(f"{n}: {t}; " for n, t, first in self.pads if first) + "count: int; "
                + "".join(f"{n}: {t}; " for n, t, first in self.pads if not first) + "}",
                "let bag: Bag;",
+               f"let level: int = {self.start};",
+               "@reset_on_reload",
+               "let cache: int = 0;",
                "fn crash(at: int) { let p = (int*)(usize)at; *p = 1; }",
                f"fn helper() -> int {{ return {self.helper}; }}"]
         for i in range(NF):
@@ -93,6 +102,8 @@ class Model:
         out.append("    counter = counter + 1;")
         out.append(f"    state.tally{self.tally} = state.tally{self.tally} + 1;")
         out.append("    bag.count = bag.count + 1;")
+        out.append("    level = level + 1;")
+        out.append("    cache = cache + 1;")
         for name, _, _ in self.pads:  # not zero, so that one read as the count shows
             out.append(f"    bag.{name} = 77;")
         for i in range(NF):
@@ -104,6 +115,7 @@ class Model:
         out.append('    println(f"counter {counter}");')
         out.append(f'    println(f"tally {{state.tally{self.tally}}}");')
         out.append('    println(f"bag {bag.count}");')
+        out.append('    println(f"level {level} cache {cache}");')
         out.append('    println(f"msg {state.msg}");')
         if self.crash:
             out.append("    crash(0);")
@@ -121,6 +133,7 @@ class Model:
         lines.append(f"counter {self.counter}")
         lines.append(f"tally {self.tallied}")
         lines.append(f"bag {self.bagged}")
+        lines.append(f"level {self.level} cache {self.cache}")
         lines.append("msg soak literal")
         return lines
 
@@ -131,6 +144,8 @@ def run_effects(m):
     m.counter += 1
     m.tallied += 1
     m.bagged += 1
+    m.level += 1
+    m.cache += 1
     if m.stored_gen != m.gen:
         for i in range(NF):
             if m.present[i] and m.sig[i] == 0:
@@ -153,6 +168,8 @@ def reload_effects(was, now):
     # where it goes: `setup#=state.cb`).
     now.cb = was.cb
     now.counter, now.tallied, now.bagged = was.counter, was.tallied, was.bagged
+    now.level = was.level if now.start == was.start else now.start
+    now.cache = 0
     now.stored_gen = was.stored_gen
 
 
@@ -164,6 +181,8 @@ def crash_effects(was, crashed):
         was.tallied = crashed.tallied
     if crashed.pads == was.pads:
         was.bagged = crashed.bagged
+    if crashed.start == was.start:
+        was.level = crashed.level
 
 
 def change_bag(n, rnd):
@@ -179,12 +198,17 @@ def edit(m, rnd):
     """One random edit of a copy of `m`. Returns (model, broken)."""
     n = copy.deepcopy(m)
     r = rnd.random()
-    if r < 0.12:  # a layout change, most often with another edit, that crashes or doesn't
+    if r < 0.12:  # a layout or an initial value changed, or both, most often with another
+        # edit, in a version that crashes or doesn't
         if rnd.random() < 0.7:
             n, broken = edit(m, rnd)
             if broken:
                 return n, True
-        change_bag(n, rnd)
+        what = rnd.random()
+        if what < 0.7:
+            change_bag(n, rnd)
+        if what > 0.4:
+            n.start = rnd.randrange(1000, 100000)
         n.crash = n.gen == m.gen and rnd.random() < 0.7
         return n, False
     r = rnd.random()
