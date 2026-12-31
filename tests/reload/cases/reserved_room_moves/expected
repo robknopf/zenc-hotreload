@@ -1,0 +1,48 @@
+--- step 1
+first: hp 10 mp 1
+second: hp 21 mp 2
+own: hp 30 mp 3
+boss: hp 499 mp 50
+pointer follows: 1
+--- step 2
+reload: changes in version 2:
+reload:   Foe: gold added at byte 0, hp moved from byte 0 to 4
+reload:   also changed: State (holds Foe)
+reload:   globals: boss's type Foe changed
+reload: moved the globals: boss.gold added
+reload: moved the state (State) to the new layout: own.gold added
+reload: moved the heap: 1 block to the new layout, 2 pointers to it, keeping 96 bytes of old blocks (96 bytes in all): state.head[].gold added
+Foe changed: yes
+first: gold 0 hp 10 mp 1
+second: gold 0 hp 22 mp 2
+own: gold 0 hp 30 mp 3
+boss: gold 0 hp 498 mp 50
+pointer follows: 1
+--- step 3
+reload: changes in version 3:
+reload:   Foe: size 48 -> 96 bytes, tag added at byte 8, mp moved from byte 8 to 16, big added at byte 24
+reload:   State: size 72 -> 120 bytes, own resized from 48 to 96 bytes
+reload:   globals: boss's type Foe changed
+reload: moved the globals: boss.tag added, boss.big added
+reload: moved the state (State) to the new layout: own.tag added, own.big added
+reload: moved the heap: 1 block to the new layout, 2 pointers to it, keeping 96 bytes of old blocks (192 bytes in all): state.head[].tag added, state.head[].big added
+Foe changed: yes
+first: gold 0 hp 10 tag 0 mp 1 big 0
+second: gold 0 hp 23 tag 0 mp 2 big 0
+own: gold 0 hp 30 tag 0 mp 3 big 0
+boss: gold 0 hp 497 tag 0 mp 50 big 0
+pointer follows: 1
+--- step 4
+reload: changes in version 4:
+reload:   Foe: size 96 -> 48 bytes, mp moved from byte 16 to 0, hp moved from byte 4 to 8, gold removed, tag removed, big removed
+reload:   State: size 120 -> 72 bytes, own resized from 96 to 48 bytes
+reload:   globals: boss's type Foe changed
+reload: moved the globals: boss.gold dropped, boss.tag dropped, boss.big dropped
+reload: moved the state (State) to the new layout: own.gold dropped, own.tag dropped, own.big dropped
+reload: moved the heap: 1 block to the new layout, 2 pointers to it, keeping 192 bytes of old blocks (384 bytes in all): state.head[].gold dropped, state.head[].tag dropped, state.head[].big dropped
+Foe changed: yes
+first: hp 10 mp 1
+second: hp 24 mp 2
+own: hp 30 mp 3
+boss: hp 496 mp 50
+pointer follows: 1

@@ -276,6 +276,7 @@ jobs:
         python3 tests/scripts/run_reload_tests.py ./zc
         python3 tests/scripts/run_loader_tests.py ./zc
         python3 tests/scripts/run_reload_cmake_test.py ./zc
+        python3 tests/scripts/run_reload_layout_tests.py ./zc
 
     # fork: on Windows a module's code uses msvcrt (tcc's C library there), and the Reloader
     # refuses a host built for another C runtime (UCRT). The runner's gcc: that refusal is

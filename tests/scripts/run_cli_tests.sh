@@ -89,7 +89,7 @@ fi
 # An option that needs a value, given as the last argument, is an error: it is not ignored, nor
 # passed to the C compiler on its own.
 missing_ok=1
-for option in -o -I -L -l -D --cc --backend --backend-opt; do
+for option in -o -I -L -l -D --cc --backend --backend-opt --layout; do
     out=$("$ZC" build "$ZC/does_not_exist.zc" "$option" 2>&1)
     if [ $? -eq 0 ] || ! echo "$out" | grep -q "missing .* after '$option'"; then
         echo "    $option: $out"
