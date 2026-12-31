@@ -683,6 +683,39 @@ if grep -qx '#ifdef ZC_RELOAD_OWN_GLOBALS' "$workdir/reload_global.c" &&
 else
     check "--reload lets the host keep a global's storage" 0
 fi
+# An initial value the C compiler refuses is reported at its line of the .zc file, in the
+# storage of a global or a static local as in the manifest; what follows is at its own line of the C.
+cat > "$workdir/reload_lines.zc" <<'ZCEOF'
+import "std/mem.zc"
+def ROW: int[2] = [1, 2];
+let table: int[2][2] = [ROW, ROW];
+fn tick() -> int {
+    static let own: int[2][2] = [ROW, ROW];
+    let f = fn(x: int) -> int { return x + own[0][0]; };
+    return f(table[0][0]);
+}
+ZCEOF
+"$ZC" transpile --reload --cc "${CC:-cc}" -q "$workdir/reload_lines.zc" \
+    -o "$workdir/reload_lines.c" >/dev/null 2>&1
+lines_ok=1
+for own in '' -DZC_RELOAD_OWN_GLOBALS; do
+    out=$("${CC:-cc}" -w $own -c "$workdir/reload_lines.c" -o "$workdir/reload_lines.o" 2>&1)
+    # The lines of the .zc file with an error, and how many each has.
+    got=$(printf '%s\n' "$out" | grep -E '(^|[/\\])[^ ]*\.zc:[0-9]+:([0-9]+:)? (fatal )?error' |
+        sed -E 's/^(.*[/\\])?([^ /\\]*\.zc:[0-9]+):.*/\2/' | sort | uniq -c | awk '{ print $2, $1 }')
+    want='reload_lines.zc:3 1 reload_lines.zc:5 1'
+    [ -z "$own" ] || want='reload_lines.zc:3 2 reload_lines.zc:5 2' # their storage too
+    if [ "$(echo $got)" != "$want" ]; then
+        lines_ok=0
+        echo "    errors at: $(echo $got); expected: $want"
+    fi
+done
+# (A #line that names the C file gives the line after it.)
+if ! awk '/^#line [0-9]+ "reload_lines\.c"/ { n++; bad += $2 != NR + 1 } END { exit !(n == 2 && !bad) }' \
+    "$workdir/reload_lines.c"; then
+    lines_ok=0
+fi
+check "--reload reports a bad initial value at its Zen C line" $lines_ok
 if grep -q '_zc_manifest\|ZcManifest' "$workdir/plain_mod.c"; then
     check "without --reload, no manifest is emitted" 0
 else

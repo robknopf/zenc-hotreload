@@ -185,6 +185,10 @@ void emitter_write(Emitter *e, const void *ptr, size_t size)
         emitter_write_indent(e);
         e->pending_indent = 0;
     }
+    for (size_t i = 0; i < size; i++)
+    {
+        e->output_line += ((const char *)ptr)[i] == '\n';
+    }
     if (e->mode == EMITTER_FILE)
     {
         if (e->file)

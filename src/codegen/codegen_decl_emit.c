@@ -52,6 +52,7 @@ static void emit_global(ParserContext *ctx, ASTNode *node, int as_extern)
     if (host_kept)
     {
         EMIT(ctx, "#ifdef ZC_RELOAD_OWN_GLOBALS\n");
+        emit_source_mapping_duplicate(ctx, node); // an error in its value names it
     }
     // `static` replaces ZC_GLOBAL, which is already `static` with ZC_STATIC_PLUGIN. A global a
     // reload host keeps is never `static`: the host finds it by its name.
@@ -552,7 +553,9 @@ void emit_reload_statics(ParserContext *ctx)
         {
             EMIT(ctx, "#if %s\n", s->cfg);
         }
-        EMIT(ctx, "#ifdef ZC_RELOAD_OWN_GLOBALS\nZC_GLOBAL ");
+        EMIT(ctx, "#ifdef ZC_RELOAD_OWN_GLOBALS\n");
+        emit_source_mapping_duplicate(ctx, s->decl);
+        EMIT(ctx, "ZC_GLOBAL ");
         emit_var_decl_type(ctx, s->type, s->c_name);
         if (s->decl->var_decl.init_expr)
         {
@@ -566,6 +569,11 @@ void emit_reload_statics(ParserContext *ctx)
         {
             EMIT(ctx, "#endif\n");
         }
+    }
+    // (Of the globals before them too: emit_global.)
+    if (ctx->config->reload_mode)
+    {
+        emit_generated_mapping(ctx);
     }
 }
 

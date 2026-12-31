@@ -80,3 +80,20 @@ void emit_source_mapping(ParserContext *ctx, ASTNode *node)
         last_source_mapping_newlines = ctx->cg.emitter.newline_count;
     }
 }
+
+void emit_generated_mapping(ParserContext *ctx)
+{
+    // (A split C is several files: output_line is no line of any.)
+    if (!ctx->config->mode_debug || ctx->config->misra_mode || cg_is_split(ctx) ||
+        !ctx->config->output_file)
+    {
+        return;
+    }
+    // Without its directory: tcc takes the name from the directory of the C file.
+    char *name = z_basename(ctx->config->output_file);
+    char *safe_name = sanitize_path_for_c_string(name);
+    EMIT(ctx, "\n#line %zu \"%s\"\n", ctx->cg.emitter.output_line + 2, safe_name);
+    zfree(safe_name);
+    zfree(name);
+    forget_source_mapping();
+}

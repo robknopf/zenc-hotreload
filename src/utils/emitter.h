@@ -53,8 +53,10 @@ typedef struct Emitter
     };
     int indent_level;
     int pending_indent;
+    /** The line of the output being written, from 1. */
     size_t output_line;
-    /** Every newline ever written, buffers included; unlike output_line, a pop does not undo it. */
+    /** Every newline emitter_printf wrote, buffers included; unlike output_line, a pop does not
+     * undo it. */
     size_t newline_count;
     EmitterSavedState saved_stack[EMITTER_SAVED_STACK_MAX];
     int saved_count;

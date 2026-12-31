@@ -397,6 +397,8 @@ void forget_source_mapping(void);
  * mapping. This is a QoL function that improves the debugging experience.
  */
 void emit_source_mapping_duplicate(ParserContext *ctx, ASTNode *node);
+/** @brief Ends a source mapping: what follows is at its own line of the generated C. */
+void emit_generated_mapping(ParserContext *ctx);
 
 // Defer stack size limit
 enum

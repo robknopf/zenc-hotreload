@@ -1114,6 +1114,7 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
         {
             EMIT(ctx, "#if %s\n", g->cfg_condition);
         }
+        emit_source_mapping_duplicate(ctx, g); // an error in the value names the global
         EMIT(ctx, "static const ");
         char init_name[512];
         snprintf(init_name, sizeof(init_name), "_zc_mf_init_%s", variable_c_name(g));
@@ -1139,6 +1140,7 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
         }
         char init_name[512];
         snprintf(init_name, sizeof(init_name), "_zc_mf_init_%s", st->c_name);
+        emit_source_mapping_duplicate(ctx, st->decl);
         EMIT(ctx, "static const ");
         emit_var_decl_type(ctx, st->type, init_name);
         EMIT(ctx, " = ");
@@ -1149,6 +1151,7 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
             EMIT(ctx, "#endif\n");
         }
     }
+    emit_generated_mapping(ctx);
     EMIT(ctx, "static const ZcMfGlobal _zc_mf_globals[] = {\n");
     for (ASTNode *g = globals; g; g = g->next)
     {
