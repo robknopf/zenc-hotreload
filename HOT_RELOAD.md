@@ -372,6 +372,9 @@ to the new layout:
 - **The heap** the state reaches, as below: a std container's buffer [`vec_elements_moved`],
   [`containers_moved`] is one of its blocks.
 
+A struct marked `@reserve_for_reload` has room for fields added later, and isn't moved for one
+that fits: see "Reserved room" below.
+
 All of that at once [`state_moved_deep`]. The host's block is moved in place, so the
 host's pointer to it stays valid.
 
@@ -439,6 +442,47 @@ allocated with. A block freed with `free()` rather than `dealloc<T>` is still in
 table: a pointer the state keeps to it reaches it as a block. Where it can be told that
 the allocator gave the memory back to the system, a changed block refuses the version
 rather than being read [`heap_block_gone`].
+
+### Reserved room
+
+Moving an object breaks the pointers the Reloader can't see. A struct that C code, a library or
+a thread keeps pointers to can have room for the fields you add while the program runs:
+
+```zc
+@reserve_for_reload(32)
+struct Foe { hp: int; mp: i64; }
+```
+
+A field added to `Foe` then goes in those 32 bytes. Every `Foe` keeps its size and stays where it
+is, and so do its other fields: on the heap, in a global, in the host's block, and in a struct,
+an array, an enum's payload, a `Vec`, a `Map` or a closure that holds one
+[`reserved_room_added`]. A pointer kept in the host's C code stays good, and reads what the
+module writes now [`room_host.zc`].
+
+```
+reload:   Foe: gold added in reserved room (28 of 32 bytes left)
+```
+
+- **A new field is zero**; in a global, its initial value [`reserved_room_globals`].
+- **Callbacks that take the struct follow** their functions, as nothing they are given changed.
+  One that takes or returns a small one by value (up to 16 bytes, room included) doesn't:
+  its registers depend on the fields [`reserved_room_by_value`].
+- **A field renamed** keeps its value and place, one **removed** leaves a gap that isn't used
+  again, and the order in the source doesn't matter [`reserved_room_edits`].
+- **What doesn't fit moves the objects**, as for any struct, to a layout with all the room free
+  again. So does changing a field's type or the N [`reserved_room_full`]. With less than 8
+  bytes left, the reload says so.
+- **After a crash** the version before runs on the same objects, so what the crashed version did
+  to them stays, and the bytes it used in the room aren't used again [`reserved_room_crash`]. A
+  version that doesn't build or isn't loaded uses none [`reserved_room_not_loaded`].
+- **The bytes of a new field have to be zero already.** They are in memory from `std/mem.zc`,
+  and in any `Foe` Zen C code writes. If C code wrote there in an object the state reaches, the
+  objects are moved instead. If the state reaches a `Foe` in memory `std/mem.zc` didn't
+  allocate (`malloc`, `std/arena.zc`), which may hold anything, a version that adds a field isn't
+  loaded; one that removes or renames one is [`reserved_room_untracked`]. In an object that only
+  C code points to, neither is checked: fill one from `malloc` with zeros first.
+
+"Reference" has what the attribute can be put on.
 
 ### Around a reload
 
@@ -514,7 +558,8 @@ reload: version 2 crashed (SIGSEGV, a bad memory access); back to version 1. Wha
   [`crash_initial_value_edited`], [`crash_reset_on_reload`], [`crash_value_and_layout`]. The
   edit wasn't applied, so the next version that has it applies it; with the source put back,
   the value stays.
-- The other globals keep what the crashed version did to them.
+- The other globals keep what the crashed version did to them, and so do objects that didn't
+  move because a field went in their reserved room [`reserved_room_crash`].
 - What a `@before_reload` function did isn't undone: it is the version before's own code, run
   before the switch. It runs again on the next reload, so one that adds to a global, or frees
   something, does it twice: write it so that running it again does no harm.
@@ -556,6 +601,10 @@ The lines:
 | `added at byte N`, `moved from byte A to B`, `shifted down/up N bytes` | a field's offset in the new layout ("down" is toward higher offsets) |
 | `resized`, `retyped` | a field's size or type changed |
 | `mana renamed to health` | the one field of its type gone, and the one added: taken to be the same field, whose value is kept [`field_renamed`] |
+| `gold added in reserved room (28 of 32 bytes left)` | nothing moves: see "Reserved room" |
+| `gold removed (nothing moves)` | the same, for a field of a struct with reserved room |
+| `what was added doesn't fit in its reserved room` | so the objects move, to a new layout |
+| `the reserved room of one isn't zero (C code wrote it?)` | so a new field can't go there, and the objects move |
 | `renumbered from A to B` | an enum variant's value changed |
 | `also changed: X (holds Y)` | X is the same, but holds a Y, which changed, by value |
 | `globals: ...` | globals added, removed, retyped, or whose type changed |
@@ -565,7 +614,8 @@ The lines:
 | `function pointers in the state: ...` | which now call the new code, and which still call the old, and why |
 | `old code still runs for: ...` | old functions that don't run the new code, and why: signature changed, a type they take or return changed, or gone |
 
-`type_changed("T")` says whether the type `T` changed, itself or through what it holds.
+`type_changed("T")` says whether the type `T` changed, itself or through what it holds (not when
+fields were only added, removed or renamed in place, in a struct with reserved room).
 
 ## What a reload refuses
 
@@ -577,6 +627,7 @@ to use the edit, or undo it; the next save tries again. `refused()` counts these
 | Refused when | The message | Why | What to do |
 |---|---|---|---|
 | The state reaches a value of a type whose layout changed that std/mem.zc didn't allocate [`state_pointer_to_changed`], [`state_pointer_through_untracked`] | `this version is not loaded: state.node points to a Node, whose layout changed, that std/mem.zc didn't allocate (alloc<T>), so it can't be moved` | how much of it there is isn't known, and nothing else may point to it | allocate it with `alloc<T>`; or hold it by value, or by index or handle |
+| The state reaches a struct with reserved room, which got a new field, that std/mem.zc didn't allocate [`reserved_room_untracked`] | `state.foe points to a Foe that std/mem.zc didn't allocate (alloc<T>), so whether its reserved room is zero, for the new field, isn't known` | the new field could start with anything | allocate it with `alloc<T>` |
 | Memory std/mem.zc didn't allocate points into a block that moves [`heap_untracked_holder`] | `state.holder->extra points into a Extra on the heap, whose layout changed, from memory std/mem.zc didn't allocate (alloc<T>), which the Reloader doesn't change` | the Reloader doesn't write memory it doesn't know | allocate the holder with `alloc<T>` too |
 | A union holds a pointer that can lead to a type whose layout changed [`union_pointer_to_changed`] | `state.r.node points to a Node, whose layout changed, where the Reloader can't follow it` | which member the union holds isn't known | restart |
 | A function the host looked up now takes or returns other types [`state_signature_changed`] | `reload_step now takes or returns other types, and the host calls it the old way` | the host would call it with the old arguments | restart (the host must change too) |
@@ -738,7 +789,8 @@ pending on` lets a breakpoint wait for the module. lldb reads the same interface
   out: they are `sizeof`, `__alignof__` and `offsetof` expressions)
   [`manifest_describes_types`], every global with its type, address and initial value,
   every function with its address and C signature, and every lambda (`_zc_manifest_lambdas`:
-  where it is, what it takes and captures, a hash of its C).
+  where it is, what it takes and captures, a hash of its C). A module with structs with
+  reserved room also has `_zc_manifest_rooms`: where each room is and how much of it is used.
 - **Loading.** Each version is compiled by libtcc to an object file (`-gdwarf`), which the
   `Reloader` reads, removes and loads itself, as a linker would: its sections into memory
   of its own, its names resolved (the store's globals first, then the host's and its
@@ -768,6 +820,12 @@ pending on` lets a breakpoint wait for the module. lldb reads the same interface
 - **Moving.** The `Reloader` keeps a copy of each version's manifest. On a reload it
   compares the two, checks everything that would have to move (a dry run), and only then
   moves it: globals into their new storage, the host's block in place through a copy.
+- **Reserved room.** With the version running, the `Reloader` remembers where its fields are and
+  which bytes of each room no version has used. Before each build it writes that to a file
+  beside the C file (`<c_file>.<process id>.layout`, removed once zc has read it) and gives it
+  to zc (`--layout`, below). What comes out is judged by the manifest's offsets alone: a struct
+  whose fields all stayed, and whose new ones are in bytes never used, is taken as unchanged.
+  If one isn't so, because it didn't fit, zc runs again without that struct in the file.
 - **Stubs.** Loading notes every place a version takes the address of one of its own
   functions rather than calling it: a pointer in its data (the manifest's aside), a GOT
   entry, a `lea`. Once the version is in use, each of them is pointed at the function's
@@ -805,13 +863,13 @@ pending on` lets a breakpoint wait for the module. lldb reads the same interface
 
 **`@reserve_for_reload(N)`** gives each object of a struct N unused bytes at its end, its
 *reserved room*, for fields added while the program runs. N is from 1 to 65536 and is rounded
-up to a multiple of 8; `@reserve_for_reload` alone reserves 32. **The Reloader doesn't use the
-room yet:** an edit to such a struct moves its objects, as for any other
-[`reserved_room_moves`]. What works now is zc's side of it [`run_reload_layout_tests.py`]:
+up to a multiple of 8; `@reserve_for_reload` alone reserves 32. "Reserved room" above says what a
+reload does with it. The compiler's side of it [`run_reload_layout_tests.py`]:
 
 - The struct is N bytes bigger (and aligned to 8 or more), only with `--reload` and not in C++
   output. Don't put it on a struct whose size matters outside the module: vertices sent to the
-  GPU, a file's records.
+  GPU, a file's records, or a type the host defines too, whose copy hasn't the room (a version
+  with one isn't loaded, and the reload says so [`room_host.zc`]).
 - It is an error on anything but a struct, and on a `@packed`, `@crepr` or `@vector` struct or
   one with bit-fields. Each instance of a generic struct has the room.
 - With `--reload`, zc warns when a `raw` block names such a struct: C that fills one by position
@@ -824,6 +882,12 @@ room yet:** an edit to such a struct moves its objects, as for any other
   or whose N or a field's type changed, is laid out afresh, in the source's order. A file that
   can't be read or is wrong is ignored, with a warning; one that is out of date can put a field
   in another place than the running version has it, which the manifest shows.
+
+The `Reloader` does this by itself. A program given to `set_zc()` that runs zc in its own way gets
+`--layout "<file>"` among the arguments once the version running has such a struct, and has to pass
+it on. A host that runs zc and loads the result without the `Reloader` writes the file from the
+manifest of the version it runs (`_zc_manifest()` and `_zc_manifest_rooms()`), or leaves
+`--layout` out: each version is then laid out afresh.
 
 The layout file is text, one item per line (blank lines and lines that start with `#` are
 skipped):
