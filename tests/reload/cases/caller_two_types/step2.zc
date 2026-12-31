@@ -1,0 +1,24 @@
+// Two types that change in different versions. Version 1's ask stays on its old code (its signature
+// changes in version 2) and passes a Foe and a Hit by value. Foe changes in version 2, Hit in
+// version 3: ask gets version 1's function for a Foe, and for a Hit version 2's, the newest
+// that takes one laid out as version 1 has it.
+import "std/io.zc"
+import "std/mem.zc"
+struct Foe { gold: i64; hp: int; }
+struct Hit { damage: int; }
+struct State { ask: void*; on_foe: fn*(Foe) -> int; on_hit: fn*(Hit) -> int; }
+fn on_foe(f: Foe) -> int { return f.hp + 200; }
+fn on_hit(h: Hit) -> int { return h.damage + 200; }
+fn ask(state: State*, m: int) -> int {
+    let a = state.on_foe(Foe{hp: 5});
+    let b = state.on_hit(Hit{damage: 7});
+    println(f"  ask of version 2: {a} {b}");
+    return 0;
+}
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.ask == NULL { state.ask = (void*)ask; state.on_foe = on_foe; state.on_hit = on_hit; }
+    println("version 2");
+    ((fn*(State*) -> int)state.ask)(state);
+    ask(state, 1);
+}

@@ -1,0 +1,47 @@
+--- step 1
+version 1: version 1's ask 105, its own 105
+--- step 2
+reload: changes in version 2:
+reload:   Foe: size 4 -> 16 bytes, alignment 4 -> 8, gold added at byte 0, hp moved from byte 0 to 8
+reload: function pointers in the state: state.by_val now calls the new val (from old code, the old one: a type it takes or returns changed)
+reload: old code still runs for: ask (its signature changed)
+Foe changed: yes
+version 2: version 1's ask 105, its own 205
+--- step 3
+reload: changes in version 3:
+reload:   Foe: size 16 -> 4 bytes, alignment 8 -> 4, hp moved from byte 8 to 0, gold removed
+reload: function pointers in the state: state.by_val now calls the new val (from old code, the old one: a type it takes or returns changed)
+Foe changed: yes
+version 3: version 1's ask 305, its own 305
+(crashed)
+version 2: version 1's ask 305, its own 205
+--- step 4
+reload: changes in version 3:
+reload:   Foe: size 16 -> 4 bytes, alignment 8 -> 4, hp moved from byte 8 to 0, gold removed
+reload: function pointers in the state: state.by_val now calls the new val (from old code, the old one: a type it takes or returns changed)
+Foe changed: yes
+version 4: version 1's ask 405, its own 405
+--- step 5
+reload: changes in version 4:
+reload:   Foe: size 4 -> 16 bytes, alignment 4 -> 8, gold added at byte 0, hp moved from byte 0 to 8
+reload: function pointers in the state: state.by_val now calls the new val (from old code, the old one: a type it takes or returns changed)
+Foe changed: yes
+version 5: version 1's ask 405, its own 505
+--- step 6
+reload: changes in version 5:
+reload:   Foe: size 16 -> 4 bytes, alignment 8 -> 4, hp moved from byte 8 to 0, gold removed
+reload: function pointers in the state: state.by_val now calls the new val (from old code, the old one: a type it takes or returns changed)
+Foe changed: yes
+version 6: version 1's ask 605, its own 605
+(crashed)
+version 5: version 1's ask 605, its own 505
+--- step 7
+reload: function pointers in the state: state.by_val now calls the new val
+Foe changed: no
+version 7: version 1's ask 605, its own 705
+--- step 8
+reload: changes in version 6:
+reload:   Foe: size 16 -> 4 bytes, alignment 8 -> 4, hp moved from byte 8 to 0, gold removed
+reload: function pointers in the state: state.by_val now calls the new val (from old code, the old one: a type it takes or returns changed)
+Foe changed: yes
+version 8: version 1's ask 805, its own 805

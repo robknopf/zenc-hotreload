@@ -1,0 +1,27 @@
+--- step 1
+version 1
+  ask of version 1: 105 107
+  ask of version 1: 105 107
+--- step 2
+reload: changes in version 2:
+reload:   Foe: size 4 -> 16 bytes, alignment 4 -> 8, gold added at byte 0, hp moved from byte 0 to 8
+reload: function pointers in the state: state.on_foe now calls the new on_foe (from old code, the old one: a type it takes or returns changed), state.on_hit now calls the new on_hit
+reload: old code still runs for: ask (its signature changed)
+Foe changed: yes
+version 2
+  ask of version 1: 105 207
+  ask of version 2: 205 207
+--- step 3
+reload: changes in version 3:
+reload:   Hit: size 4 -> 16 bytes, alignment 4 -> 8, kind added at byte 0, damage moved from byte 0 to 8
+reload: function pointers in the state: state.on_foe now calls the new on_foe, state.on_hit now calls the new on_hit (from old code, the old one: a type it takes or returns changed)
+Foe changed: no
+version 3
+  ask of version 1: 105 207
+  ask of version 3: 305 307
+--- step 4
+reload: function pointers in the state: state.on_foe now calls the new on_foe, state.on_hit now calls the new on_hit
+Foe changed: no
+version 4
+  ask of version 1: 105 207
+  ask of version 4: 405 407

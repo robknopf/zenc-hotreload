@@ -1,0 +1,24 @@
+// Foe's layout goes back and forth, and old code calls a function (late) that no version with
+// its layout had, with the state's own Foe, which was moved. Version 2's ask stays on its old code as its
+// signature changes in version 3, which lays Foe out as version 1 did and adds late. Version 4
+// lays Foe out as version 2 did, has no late, makes a closure that calls version 3's, and
+// crashes: version 3 runs again, and so does the closure, on the Foe moved back.
+import "std/io.zc"
+import "std/mem.zc"
+struct Foe { gold: i64; hp: int; }
+struct State { foe: Foe*; ask: void*; late: fn*(Foe*) -> int; }
+struct Kept { have: bool; ask: fn() -> int; }
+let kept: Kept;
+fn crash(at: int) { let p = (int*)(usize)at; *p = 1; }
+fn ask(state: State*, m: int) -> int { return state.late(state.foe); }
+fn make(state: State*) {
+    kept.ask = fn() -> int { let late = state.late; return late(state.foe) + 1000; };
+    kept.have = true;
+}
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.foe == NULL { state.foe = alloc<Foe>(); state.foe.hp = 5; }
+    make(state);
+    println(f"version 4: hp {state.foe.hp}");
+    crash(0);
+}

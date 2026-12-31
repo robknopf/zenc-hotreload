@@ -1,0 +1,21 @@
+// Foe's layout goes back and forth, while version 1's ask, kept as its signature changes in
+// version 2, calls a function that takes one by value. Version 3 lays Foe out as version 1
+// did and crashes: version 2 runs again, and ask still gets a function that takes its Foe.
+// So does it after versions 4 to 7, of which 6 crashes too.
+import "std/io.zc"
+import "std/mem.zc"
+struct Foe { hp: int; }
+struct State { made: int; ask: void*; by_val: fn*(Foe) -> int; }
+fn val(f: Foe) -> int { return f.hp + 400; }
+fn crash(at: int) { let p = (int*)(usize)at; *p = 1; }
+fn ask(state: State*, m: int) -> int {
+    let foe = Foe{hp: 5};
+    return state.by_val(foe);
+}
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.made == 0 { state.made = 1; state.by_val = val; state.ask = (void*)ask; }
+    let old = ((fn*(State*) -> int)state.ask)(state);
+    let new = ask(state, 1);
+    println(f"version 4: version 1's ask {old}, its own {new}");
+}

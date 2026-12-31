@@ -115,8 +115,9 @@ compiled it. The rest of this page is the reference: what a host can ask of the 
 Everything here is checked by a test case in `tests/reload/cases/` (run by
 `make test-reload`), named in brackets after the claim. `make test-reload` also runs every
 compiler test program through the Reloader's own loader (`run_loader_tests.py`), builds a
-host with `cmake/ZcReload.cmake` (`run_reload_cmake_test.py`) and checks the C of structs with
-reserved room (`run_reload_layout_tests.py`), and
+host with `cmake/ZcReload.cmake` (`run_reload_cmake_test.py`), checks the C of structs with
+reserved room (`run_reload_layout_tests.py`) and bounds the memory a long session keeps
+(`run_reload_growth_tests.py`), and
 `make test-debugger` checks gdb, and VS Code's debug adapters where they're installed, on
 reloaded code (`run_debugger_tests.py`, `vscode_debug.py`), and
 `make test-reload-soak` runs a long session of random edits checked against a model of what
@@ -692,11 +693,15 @@ whole, its memory and its registration with debuggers [`old_versions_released`].
 can still reach it: function pointers are stubs, literals are the pool's, globals the
 store's. The one exception is a function a stub stays on (above): it is copied out of its
 version when the stub stops following, a few hundred bytes, and kept, with the functions such
-kept code calls through stubs. So a long session's memory grows only with those copies (in
-pages of their own, 4 KB at least for each version with some), the pool's new literals and the stubs (16 bytes for
-each function whose address was taken), not with the size of the module: at 1000 generated
-modules, over 40 reloads, the host stays between 92 and 132 MB (with shared libraries it
-grew 28 MB a reload; shrunk, 2.3 MB). Nothing is written to disk but the C file.
+kept code calls through stubs. So a long session's memory grows only with those copies, the
+pool's new literals and the stubs (16 bytes for each function whose address was taken), not
+with the size of the module [`run_reload_growth_tests.py`]. Over 1200 edits, the Reloader
+keeps nothing more if only function bodies change, and 1.1 MB if every one leaves a closure
+on its old code. It's 2.5 MB if every one changes a struct the closure captured too: code
+copied out of versions with different layouts is kept apart, 1 KB at least for each, with what
+the layouts were. At 1000 generated modules, over 40 reloads, the host stays between 92 and
+132 MB (with shared libraries it grew 28 MB a reload; shrunk, 2.3 MB). Nothing is written to
+disk but the C file.
 `keep_old(false)` releases the version replaced too, so a crash in the new code has nothing
 to go back to.
 
@@ -877,13 +882,17 @@ pending on` lets a breakpoint wait for the module. lldb reads the same interface
   for a lambda, the manifest's lambdas), and writes the new address there, or pins it.
   Direct calls stay direct. What `symbol()` returns is a stub as well.
 - **Dispatchers.** A stub whose function takes or returns a type that changed, while code of
-  a version with the old layout may still run, jumps to a dispatcher instead: about 40 bytes
-  of code that take the return address off the stack (without moving it), look up in a table
-  which version the 4 KB page it's in belongs to, and jump to that version's function. Every
-  version, and the code copied out of each, is in pages of its own for that. It uses `%r11`
-  only, which passes nothing in either x86-64 convention, and costs about 1 ns a call (Core
-  i7-4790K). tcc never turns a call into a jump, so in a module the return address is always
-  the caller's. Once no old code can call it, the stub jumps straight to the function again.
+  a version with the old layout may still run, jumps to a dispatcher instead: 67 bytes of
+  code that read the return address off the stack, look up in a table which layouts the code
+  there was compiled with, and jump to the function for those (by a second table, one for
+  each such stub). The first table has an entry for each 1 KB, so code copied out of versions
+  with different layouts is never in the same one. Versions whose types are all the same count
+  as one, so an edit that changes no type adds nothing to either table. It uses `%r11` only,
+  which passes nothing in either x86-64 convention, and costs about 1.2 ns a call (Core
+  i7-4790K), however many old layouts there are. tcc never turns a call into a jump, so in a
+  module the return address is always the caller's. Once no old code can call it, the stub
+  jumps straight to the function again; an old layout is forgotten when no code or stub needs
+  it.
 - **The pool.** A read-only object with no relocation in it (a string literal, a number, a
   table of them) is loaded from a pool in kept memory: one copy of each, by its bytes and,
   if it has one, its name.

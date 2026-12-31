@@ -1,0 +1,35 @@
+--- step 1
+version 1: hp 5
+--- step 2
+reload: changes in version 2:
+reload:   Foe: size 4 -> 16 bytes, alignment 4 -> 8, gold added at byte 0, hp moved from byte 0 to 8
+reload: moved the heap: 1 block to the new layout, 1 pointer to it, keeping 4 bytes of old blocks (4 bytes in all): state.foe->gold added
+Foe changed: yes
+version 2: hp 5
+--- step 3
+reload: changes in version 3:
+reload:   Foe: size 16 -> 4 bytes, alignment 8 -> 4, hp moved from byte 8 to 0, gold removed
+reload: moved the heap: 1 block to the new layout, 1 pointer to it, keeping 16 bytes of old blocks (20 bytes in all): state.foe->gold dropped
+reload: old code still runs for: ask (its signature changed)
+Foe changed: yes
+version 3: hp 5
+  version 2's ask 305
+--- step 4
+reload: changes in version 4:
+reload:   Foe: size 4 -> 16 bytes, alignment 4 -> 8, gold added at byte 0, hp moved from byte 0 to 8
+reload: moved the heap: 1 block to the new layout, 1 pointer to it, keeping 4 bytes of old blocks (24 bytes in all): state.foe->gold added
+reload: function pointers in the state: state.late still calls the old late (it's gone)
+reload: old code still runs for: late (it's gone)
+reload: can't be called by the new code, make them again: late (it's gone, and a type it takes or returns changed)
+Foe changed: yes
+version 4: hp 5
+(crashed)
+version 3: hp 5
+  version 2's ask 305
+  the closure 1305
+--- step 5
+reload: function pointers in the state: state.late now calls the new late
+Foe changed: no
+version 5: hp 5
+  version 2's ask 305
+  the closure 1305

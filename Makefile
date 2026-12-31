@@ -697,6 +697,7 @@ test-reload: $(TARGET)
 	python3 tests/scripts/run_loader_tests.py
 	python3 tests/scripts/run_reload_cmake_test.py
 	python3 tests/scripts/run_reload_layout_tests.py
+	python3 tests/scripts/run_reload_growth_tests.py
 
 # gdb on reloaded code; needs gdb and libtcc 0.9.28 (TCC_DIR=..., as for test-reload).
 test-debugger: $(TARGET)

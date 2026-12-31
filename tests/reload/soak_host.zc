@@ -4,7 +4,10 @@
 //   build   build and load the module now: "loaded N" (its version), or "failed"
 //   run     call its soak_step(state) through call(): what it prints, then "ran" or
 //           "crashed"
-//   mem     "rss KB": the process's resident memory
+//   mem     "rss KB kept BYTES epochs N tags N bodies N": the process's resident memory; where
+//           the Reloader loads versions itself, the memory it never releases, how many layouts
+//           of the module's types it knows (struct ZrEpoch), how many tags it ever had in use
+//           for them, and how many older functions its stubs have
 //   quit
 //
 // Usage: soak_host ZC MODULE.zc C_FILE
@@ -33,6 +36,19 @@ raw {
     #endif
     }
 
+    static void soak_mem(const ZrReloader *r)
+    {
+        printf("rss %ld", soak_rss_kb());
+    #ifdef ZR_LOADER
+        unsigned bodies = 0;
+        for (unsigned i = 0; i < r->nfs; i++) bodies += r->fs[i].nbodies;
+        printf(" kept %zu epochs %u tags %u bodies %u", zl_space.keep_used, r->nepochs, zl_space.tags_end - 1, bodies);
+    #else
+        (void)r;
+    #endif
+        putchar('\n');
+    }
+
     static int soak_main(const char *zc, const char *source, const char *c_file)
     {
         setvbuf(stdout, NULL, _IONBF, 0);
@@ -57,7 +73,7 @@ raw {
                 printf(ok ? "ran\n" : "crashed\n");
             }
             else if (!strncmp(line, "mem", 3))
-                printf("rss %ld\n", soak_rss_kb());
+                soak_mem((const ZrReloader *)r);
             else if (!strncmp(line, "quit", 4))
                 break;
         }
