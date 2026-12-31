@@ -1,0 +1,35 @@
+// A crash in a version whose reload put @reset_on_reload globals back to their initial value: the
+// version before has them again as they were, with what they hold on the heap (an object that
+// another global points to too, and a container), also when that reload moved it to a new layout.
+// A version that loads after that starts them from their initial value, as any does.
+import "std/io.zc"
+import "std/mem.zc"
+import "std/vec.zc"
+fn crash(at: int) -> int {
+    let p = (int*)(usize)at; // 0: a write to address 0
+    *p = 1;
+    return 0;
+}
+struct Node { pad: i64; hp: int; }
+@reset_on_reload
+let cache: int = 7;
+@reset_on_reload
+let node: Node*;
+@reset_on_reload
+let nodes: Vec<Node>;
+@reset_on_reload
+let hits: int[3];
+let same: Node*;
+@link_name("reload_step")
+fn reload_step(_state: void*) {
+    if node == NULL { node = alloc<Node>(); node.hp = 30; }
+    if same == NULL { same = node; }
+    if nodes.length() == 0 { nodes.push(Node{hp: 300}); }
+    cache = cache + 1;
+    hits[2] = hits[2] + 1;
+    node.hp = node.hp + 1;
+    nodes.data[0].hp = nodes.data[0].hp + 1;
+    nodes.push(Node{hp: 0});
+    println(f"version 3: cache {cache} hits {hits[2]} node {node.hp} nodes {nodes.data[0].hp} of {(int)nodes.length()} same {same.hp}");
+    crash(0);
+}

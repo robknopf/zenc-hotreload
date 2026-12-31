@@ -1,0 +1,18 @@
+--- step 1
+version 1: cache 8 hits 1 node 11 nodes 101 of 2 same 11
+--- step 2
+version 2: cache 8 hits 1 node 21 nodes 201 of 2 same 11
+(crashed)
+version 1: cache 9 hits 2 node 12 nodes 102 of 3 same 12
+--- step 3
+version 3: cache 8 hits 1 node 31 nodes 301 of 2 same 12
+(crashed)
+version 1: cache 10 hits 3 node 13 nodes 103 of 4 same 13
+--- step 4
+version 4: cache 8 hits 1 node 41 nodes 401 of 2 same 13
+--- step 5
+version 5: cache 8 hits 1 node 51 nodes 501 of 2 same 13
+(crashed)
+version 4: cache 9 hits 2 node 42 nodes 402 of 3 same 13
+--- step 6
+version 6: cache 8 hits 1 node 61 nodes 601 of 2 same 13

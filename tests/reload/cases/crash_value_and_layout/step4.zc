@@ -1,0 +1,21 @@
+// A crash in a version that edited one global's initial value, changed the layout of another's
+// type, and did both to a third: each has its value from before that reload again, and the next
+// version, without the crash, gets the edited values and the others moved.
+import "std/io.zc"
+fn crash(at: int) -> int {
+    let p = (int*)(usize)at; // 0: a write to address 0
+    *p = 1;
+    return 0;
+}
+struct G { n: int; }
+let g: G;
+let speed: int = 50;
+let both: G = G{n: 50};
+@link_name("reload_step")
+fn reload_step(_state: void*) {
+    g.n = g.n + 1;
+    speed = speed + 1;
+    both.n = both.n + 1;
+    println(f"version 4: g {g.n} speed {speed} both {both.n}");
+    crash(0);
+}

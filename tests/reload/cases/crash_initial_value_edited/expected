@@ -1,0 +1,29 @@
+--- step 1
+version 1: speed 6 pos 6 3 row 6 4 own 6 kept 101
+--- step 2
+reload: back to their initial values: speed (initial value edited: 5 to 900), pos (initial value edited: (struct Pos){.x = 5, .y = 2} to (struct Pos){.x = 900, .y = 2}), row (initial value edited: (struct Row){.at = {5, 2, 3}} to (struct Row){.at = {900, 2, 3}}), _zs_reload_step_own (initial value edited: 5 to 900)
+version 2: speed 901 pos 901 3 row 901 4 own 901 kept 102
+(crashed)
+version 1: speed 7 pos 7 4 row 7 5 own 7 kept 103
+--- step 3
+reload: back to their initial values: speed (initial value edited: 5 to 900), pos (initial value edited: (struct Pos){.x = 5, .y = 2} to (struct Pos){.x = 900, .y = 2}), row (initial value edited: (struct Row){.at = {5, 2, 3}} to (struct Row){.at = {900, 2, 3}}), _zs_reload_step_own (initial value edited: 5 to 900)
+version 3: speed 901 pos 901 3 row 901 4 own 901 kept 104
+--- step 4
+reload: back to their initial values: speed (initial value edited: 900 to 50), pos (initial value edited: (struct Pos){.x = 900, .y = 2} to (struct Pos){.x = 50, .y = 2}), row (initial value edited: (struct Row){.at = {900, 2, 3}} to (struct Row){.at = {50, 2, 3}}), _zs_reload_step_own (initial value edited: 900 to 50)
+version 4: speed 51 pos 51 3 row 51 4 own 51 kept 105
+(crashed)
+version 3: speed 902 pos 902 4 row 902 5 own 902 kept 106
+--- step 5
+version 5: speed 903 pos 903 5 row 903 6 own 903 kept 107
+--- step 6
+reload: back to their initial values: speed (initial value edited: 900 to 60), pos (initial value edited: (struct Pos){.x = 900, .y = 2} to (struct Pos){.x = 60, .y = 2}), row (initial value edited: (struct Row){.at = {900, 2, 3}} to (struct Row){.at = {60, 2, 3}}), _zs_reload_step_own (initial value edited: 900 to 60)
+version 6: speed 61 pos 61 3 row 61 4 own 61 kept 108
+(crashed)
+version 5: speed 904 pos 904 6 row 904 7 own 904 kept 109
+--- step 7
+reload: back to their initial values: speed (initial value edited: 900 to 70), pos (initial value edited: (struct Pos){.x = 900, .y = 2} to (struct Pos){.x = 70, .y = 2}), row (initial value edited: (struct Row){.at = {900, 2, 3}} to (struct Row){.at = {70, 2, 3}}), _zs_reload_step_own (initial value edited: 900 to 70)
+version 7: speed 71 pos 71 3 row 71 4 own 71 kept 110
+(crashed)
+version 5: speed 905 pos 905 7 row 905 8 own 905 kept 111
+--- step 8
+version 8: speed 906 pos 906 8 row 906 9 own 906 kept 112

@@ -387,6 +387,10 @@ raw {
         int store_changed;           // the last reload changed the store (zr_store_replaced):
         ZcMfGlobal *store_before;    // what it was, whose storage the version before runs on
         unsigned nstore_before;
+        // The globals the last reload put back to their initial value in storage the version
+        // before uses too (zr_reset_globals), each with the bytes it had.
+        struct ZrReset { void *addr; void *was; size_t size; } *resets;
+        unsigned nresets;
         unsigned nfwd_before;        // r->nfwd then: later entries are the replaced version's
         int broken;                  // crashed with nothing to go back to: calls are skipped
         int crashes;
@@ -6426,6 +6430,43 @@ raw {
         }
     }
 
+    static void zr_resets_drop(ZrReloader *r)
+    {
+        for (unsigned i = 0; i < r->nresets; i++) free(r->resets[i].was);
+        free(r->resets);
+        r->resets = NULL;
+        r->nresets = 0;
+    }
+
+    // Global `g` is about to be put back to its initial value: what it holds is kept, for a
+    // crash. (One given new storage by this reload needs nothing: zr_store_undo.)
+    static void zr_reset_note(ZrReloader *r, const ZcMfGlobal *g, const ZcMfGlobal *was)
+    {
+        if (!r->can_roll_back || !g->size || !was || was->addr != g->addr) return;
+        struct ZrReset *grown = (struct ZrReset *)realloc(r->resets, (r->nresets + 1) * sizeof(*grown));
+        if (grown) r->resets = grown;
+        void *bytes = grown ? malloc(g->size) : NULL;
+        if (!bytes)
+        {
+            r->can_roll_back = 0; // as when the host's block can't be kept
+            return;
+        }
+        memcpy(bytes, g->addr, g->size);
+        struct ZrReset *e = &r->resets[r->nresets++];
+        e->addr = g->addr;
+        e->was = bytes;
+        e->size = g->size;
+    }
+
+    // Those globals hold what they held just before the reload reset them. (Before
+    // zr_heap_undo: the reload had already pointed them at the heap's new blocks.)
+    static void zr_resets_undo(ZrReloader *r)
+    {
+        for (unsigned i = 0; i < r->nresets; i++)
+            memcpy(r->resets[i].addr, r->resets[i].was, r->resets[i].size);
+        zr_resets_drop(r);
+    }
+
     // Two versions' C text of an initial value are the same, but for fields renamed between
     // them (zr_field_twin): "(struct Player){.mana = 5}" and "(struct Player){.health = 5}".
     static int zr_same_init(const ZcManifest *om, const ZcManifest *nm, const char *was, const char *is)
@@ -6507,6 +6548,7 @@ raw {
             int marked = g->flags & 1;
             int edited = was && !zr_same_init(r->types_prev, r->types_now, zr_s(was->init), zr_s(g->init));
             if (!marked && !edited) continue;
+            zr_reset_note(r, g, was);
             if (g->init_value) memcpy(g->addr, g->init_value, g->size);
             else memset(g->addr, 0, g->size);
             fputs(n++ ? ", " : "reload: back to their initial values: ", log);
@@ -6688,6 +6730,7 @@ raw {
         }
         free(back.slot);
     #endif
+        zr_resets_undo(r);
         // The heap: the pointers the reload changed where they were, and the table's blocks.
         zr_heap_undo(r);
         zr_store_undo(r);
@@ -7068,6 +7111,7 @@ raw {
         r->can_roll_back = !first && keep_current;
         r->nfwd_before = r->nfwd;
         zr_store_before_drop(r);
+        zr_resets_drop(r);
         if (r->can_roll_back && r->state)
         {
             unsigned char *snap = (unsigned char *)realloc(r->state_before, r->state_size);
@@ -7229,6 +7273,7 @@ raw {
         zr_mf_free(r->types_prev);
         zr_store_settle(r, 1);
         zr_store_before_drop(r);
+        zr_resets_drop(r);
         zr_store_free(r);
         for (unsigned i = 0; i < r->nblocks; i++) zr_aligned_free(r->blocks[i]);
         // (the old blocks are left: the host may still read the state)
