@@ -6793,6 +6793,15 @@ raw {
         for (unsigned i = 0; i < r->nfs; i++)
             if (r->fs[i].pinned && zr_stub_target(&r->fs[i]) == a) return 0; // pinned there
         const char *name = zl_name(im, sym);
+        // A lambda's name is a number, which may be another lambda's now: by its address in this
+        // version, before the last reload. If that didn't follow, it is copied.
+        if (zr_is_lambda_name(name))
+        {
+            for (unsigned i = 0; i < r->nfs; i++)
+                if (!r->fs[i].pinned && r->fs[i].changed_in == r->version && r->fs[i].before == a)
+                    return (uint64_t)(uintptr_t)r->fs[i].code;
+            return 0;
+        }
         const char *in = zr_intern(r, zr_strdup(name));
         if (!in) return 0;
         int l = zr_stub_live(r, in);
@@ -6813,9 +6822,8 @@ raw {
         }
         else
         {
-            // Not in a manifest: a lambda is copied; an enum's constructor follows while its
-            // type is the same; zc's helpers follow.
-            if (zr_is_lambda_name(name)) return 0;
+            // Not in a manifest: an enum's constructor follows while its type is the same;
+            // zc's helpers follow.
             const char *sep = strstr(name, "__");
             if (sep && sep > name && (size_t)(sep - name) < 256)
             {

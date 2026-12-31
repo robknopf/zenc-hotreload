@@ -1,0 +1,19 @@
+// An old function that makes closures: make, kept as a void*, whose signature changed in version
+// 2, so it stays on its code. Version 2 has make's lambdas in the other order: each closure the old
+// make makes runs the lambda it had there, not the one with that number now.
+import "std/io.zc"
+struct Foe { hp: int; }
+struct State { set: bool; make: void*; a: fn() -> int; b: fn() -> int; }
+fn make(state: State*) {
+    let x = 1;
+    state.a = fn() -> int { return x + 100; };
+    let y = Foe{hp: 2};
+    state.b = fn() -> int { return y.hp * 10 + 100; };
+}
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if !state.set { state.set = true; state.make = make; }
+    let old = (fn*(State*))state.make;
+    old(state);
+    println(f"version 1: {state.a()} {state.b()}");
+}
