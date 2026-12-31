@@ -114,8 +114,9 @@ compiled it. The rest of this page is the reference: what a host can ask of the 
 
 Everything here is checked by a test case in `tests/reload/cases/` (run by
 `make test-reload`), named in brackets after the claim. `make test-reload` also runs every
-compiler test program through the Reloader's own loader (`run_loader_tests.py`) and builds a
-host with `cmake/ZcReload.cmake` (`run_reload_cmake_test.py`), and
+compiler test program through the Reloader's own loader (`run_loader_tests.py`), builds a
+host with `cmake/ZcReload.cmake` (`run_reload_cmake_test.py`) and checks the C of structs with
+reserved room (`run_reload_layout_tests.py`), and
 `make test-debugger` checks gdb, and VS Code's debug adapters where they're installed, on
 reloaded code (`run_debugger_tests.py`, `vscode_debug.py`), and
 `make test-reload-soak` runs a long session of random edits checked against a model of what
@@ -799,7 +800,55 @@ pending on` lets a breakpoint wait for the module. lldb reads the same interface
 ## Reference
 
 **Attributes** (they change nothing without `--reload`): `@reset_on_reload` on a global;
-`@before_reload` and `@after_reload` on a function with no parameters.
+`@before_reload` and `@after_reload` on a function with no parameters;
+`@reserve_for_reload(N)` on a struct (below).
+
+**`@reserve_for_reload(N)`** gives each object of a struct N unused bytes at its end, its
+*reserved room*, for fields added while the program runs. N is from 1 to 65536 and is rounded
+up to a multiple of 8; `@reserve_for_reload` alone reserves 32. **The Reloader doesn't use the
+room yet:** an edit to such a struct moves its objects, as for any other
+[`reserved_room_moves`]. What works now is zc's side of it [`run_reload_layout_tests.py`]:
+
+- The struct is N bytes bigger (and aligned to 8 or more), only with `--reload` and not in C++
+  output. Don't put it on a struct whose size matters outside the module: vertices sent to the
+  GPU, a file's records.
+- It is an error on anything but a struct, and on a `@packed`, `@crepr` or `@vector` struct or
+  one with bit-fields. Each instance of a generic struct has the room.
+- With `--reload`, zc warns when a `raw` block names such a struct: C that fills one by position
+  (`Foe f = {10, 20};`) is wrong once its fields are in another order in memory. Zen C's
+  literals name each field.
+- `zc transpile --reload --layout <file>` places the fields as the running version has them.
+  Those it has stay where they are, one renamed too (by the rule in "Layout changes"), whatever
+  their order in the source; those it doesn't go in the room, in the source's order; one removed
+  leaves its bytes unused. If they don't fit, the struct grows. A struct the file doesn't have,
+  or whose N or a field's type changed, is laid out afresh, in the source's order. A file that
+  can't be read or is wrong is ignored, with a warning; one that is out of date can put a field
+  in another place than the running version has it, which the manifest shows.
+
+The layout file is text, one item per line (blank lines and lines that start with `#` are
+skipped):
+
+```
+zc-layout 1
+struct 48 8 Foe
+field 0 4 hp int32_t
+gap 4 8
+room 16 32
+field 16 4 gold int32_t
+end
+```
+
+| Line | |
+|---|---|
+| `zc-layout 1` | the first line: the format |
+| `struct <size> <align> <C name>` | a struct with reserved room, up to its `end` |
+| `field <offset> <size> <name> <C type>` | a field, as in the manifest (`?` for a type it doesn't give); the type is the rest of the line |
+| `gap <offset> <size>` | bytes not to use: where a field was removed |
+| `room <offset> <size>` | where the reserved room starts, and how big it is, used or not |
+
+A struct's lines are in memory order: its own fields and gaps, `room`, then the fields and gaps
+in the room. The next field added goes after the last of them. Numbers are decimal bytes,
+offsets from the start of the struct.
 
 **`Reloader`** (`std/reload.zc`):
 
