@@ -6,6 +6,7 @@
 #include "../zprep.h"
 #include "codegen.h"
 #include "codegen_internal.h"
+#include "codegen_reserved.h"
 #include "../utils/format_expr.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -871,6 +872,47 @@ static int manifest_kind(ASTNode *t)
     return 0;
 }
 
+// --reload: the reserved room of each struct that has one (codegen_reserved.c), beside the manifest
+// as its lambdas are: through `const ZcMfRoom *_zc_manifest_rooms(void)`, which only a module with
+// such a struct has. `used` is where the room's fields and gaps end, from its start, and
+// `as_running` is 1 for a struct laid out as --layout says. It ends with an empty entry.
+static void emit_reload_rooms(ParserContext *ctx, ASTNode *const *types, int count)
+{
+    int any = 0;
+    for (int i = 0; i < count; i++)
+    {
+        ASTNode *t = types[i];
+        ReservedPlan *plan =
+            t->kind == NODE_STRUCT ? reserved_plan(ctx, t, struct_c_type(t)) : NULL;
+        if (!plan)
+        {
+            continue;
+        }
+        if (!any)
+        {
+            any = 1;
+            EMIT(ctx, "#ifndef ZC_MANIFEST_ROOM\n#define ZC_MANIFEST_ROOM\n"
+                      "typedef struct { const char *c_name; unsigned offset; unsigned size; "
+                      "unsigned used; unsigned as_running; } ZcMfRoom;\n#endif\n"
+                      "static const ZcMfRoom _zc_mf_rooms[] = {\n");
+        }
+        if (t->cfg_condition)
+        {
+            EMIT(ctx, "#if %s\n", t->cfg_condition);
+        }
+        emit_reserved_room(ctx, plan);
+        if (t->cfg_condition)
+        {
+            EMIT(ctx, "#endif\n");
+        }
+    }
+    if (any)
+    {
+        EMIT(ctx, "    {0}\n};\n"
+                  "const ZcMfRoom *_zc_manifest_rooms(void)\n{\n    return _zc_mf_rooms;\n}\n");
+    }
+}
+
 // --reload: a description of every struct and enum the module defines, and of the globals
 // whose storage the host keeps, for a reload host to tell what a new version changed.
 // Sizes, alignment and offsets are left to the C compiler (sizeof, __alignof__, offsetof),
@@ -978,8 +1020,8 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
                 {
                     // (the manifest names the field as the source does; C may not have that name)
                     const char *field = c_name(ctx, f->field.name);
-                    EMIT(ctx, ", offsetof(%s, %s), sizeof(((%s *)0)->%s), 0},\n", type_name,
-                         field, type_name, field);
+                    EMIT(ctx, ", offsetof(%s, %s), sizeof(((%s *)0)->%s), 0},\n", type_name, field,
+                         type_name, field);
                 }
             }
             if (any)
@@ -1087,6 +1129,10 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
         }
     }
     EMIT(ctx, "    {0}\n};\n");
+    if (!host)
+    {
+        emit_reload_rooms(ctx, list, count);
+    }
     zfree(has_fields);
     zfree(list);
     if (host)
@@ -1119,8 +1165,7 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
         emit_source_mapping_duplicate(ctx, g); // an error in the value names the global
         EMIT(ctx, "static const ");
         char init_name[512];
-        snprintf(init_name, sizeof(init_name), "_zc_mf_init_%s",
-                 c_name(ctx, variable_c_name(g)));
+        snprintf(init_name, sizeof(init_name), "_zc_mf_init_%s", c_name(ctx, variable_c_name(g)));
         emit_var_decl_type(ctx, type, init_name);
         EMIT(ctx, " = ");
         emit_initializer(ctx, g->var_decl.init_expr);

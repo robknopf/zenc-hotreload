@@ -88,8 +88,9 @@ struct ReservedPlan
     unsigned room_align;
     Member *members;
     int count;
-    int own_count; ///< The members before the room.
-    int is_full;   ///< The fields in the room take all of it: nothing is left to declare.
+    int own_count;     ///< The members before the room.
+    int is_full;       ///< The fields in the room take all of it: nothing is left to declare.
+    int is_as_running; ///< Laid out as `--layout` says, not afresh.
 };
 
 // ----
@@ -648,6 +649,7 @@ ReservedPlan *reserved_plan(ParserContext *ctx, ASTNode *node, const char *c_nam
     if (layout && layout->room_size == plan->room && match_by_name(fields, count, layout))
     {
         match_renamed(fields, count, layout);
+        plan->is_as_running = 1;
         place_as_running(plan, fields, count, layout);
     }
     else
@@ -693,6 +695,17 @@ static void emit_plan_members(ParserContext *ctx, const Member *members, int cou
     }
 }
 
+// The name of a member in C; a gap's is written to `gap`.
+static const char *member_c_name(ParserContext *ctx, const Member *member, char *gap, size_t size)
+{
+    if (member->field)
+    {
+        return c_name(ctx, member->field->field.name);
+    }
+    snprintf(gap, size, "_z_gap%u", member->offset);
+    return gap;
+}
+
 void emit_reserved_measure(ParserContext *ctx, const ReservedPlan *plan)
 {
     if (plan->count == plan->own_count)
@@ -705,10 +718,8 @@ void emit_reserved_measure(ParserContext *ctx, const ReservedPlan *plan)
     emitter_dedent(&ctx->cg.emitter);
     EMIT(ctx, "};\n");
 
-    const Member *last = &plan->members[plan->count - 1];
     char gap[32];
-    snprintf(gap, sizeof(gap), "_z_gap%u", last->offset);
-    const char *name = last->field ? c_name(ctx, last->field->field.name) : gap;
+    const char *name = member_c_name(ctx, &plan->members[plan->count - 1], gap, sizeof(gap));
     EMIT(ctx,
          "enum { _z_used_%s = (int)(offsetof(struct _z_room_%s, %s) + "
          "sizeof(((struct _z_room_%s *)0)->%s)) };\n",
@@ -744,4 +755,23 @@ void emit_reserved_members(ParserContext *ctx, const ReservedPlan *plan)
     }
     emitter_dedent(&ctx->cg.emitter);
     EMIT(ctx, "};\n");
+}
+
+void emit_reserved_room(ParserContext *ctx, const ReservedPlan *plan)
+{
+    char gap[32];
+    int is_used = plan->count > plan->own_count;
+    const char *first = is_used
+                            ? member_c_name(ctx, &plan->members[plan->own_count], gap, sizeof(gap))
+                            : "_z_reserved";
+    EMIT(ctx, "    {\"%s\", offsetof(%s, %s), %u, ", plan->c_name, plan->c_name, first, plan->room);
+    if (is_used)
+    {
+        EMIT(ctx, "_z_used_%s", plan->c_name);
+    }
+    else
+    {
+        EMIT(ctx, "0");
+    }
+    EMIT(ctx, ", %d},\n", plan->is_as_running);
 }

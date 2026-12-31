@@ -29,4 +29,7 @@ void emit_reserved_measure(ParserContext *ctx, const ReservedPlan *plan);
 /** @brief Writes the struct's members, in memory order: fields, gaps and the room. */
 void emit_reserved_members(ParserContext *ctx, const ReservedPlan *plan);
 
+/** @brief Writes the struct's entry in the manifest's table of rooms (ZcMfRoom). */
+void emit_reserved_room(ParserContext *ctx, const ReservedPlan *plan);
+
 #endif
