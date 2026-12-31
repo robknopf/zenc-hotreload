@@ -310,7 +310,9 @@ Not yet: `--misra` (an error with `--reload`), and C++ output.
   pointer to its old storage still reads the old value.
 - **A global whose initial value you edit takes the new value**: that is taken to be
   what you meant. The others keep theirs [`initial_value_edited`]. A field renamed in the
-  initial value as in its type isn't an edit of it [`field_renamed`].
+  initial value as in its type isn't an edit of it [`field_renamed`]. An array or a struct is
+  one value: editing, adding or removing one element puts all of it back to its initial value
+  [`array_initial_value`], [`array_type_changed`].
 - **`@reset_on_reload`** on a global puts it back to its initial value on every reload,
   for anything derived from code, like a cache [`reset_on_reload`].
 - **A function's `static` locals** keep their values like globals [`static_locals_kept`].
@@ -359,7 +361,8 @@ to the new layout:
     (so is one whose own type was renamed). Bit-fields and a union's members are never
     matched [`field_renamed_ambiguous`].
 - **Arrays element by element**: a shorter array drops the last elements; in a longer
-  one the new elements are zero (in a global, its initial value) [`state_converted`].
+  one the new elements are zero (in a global, its initial value) [`state_converted`],
+  [`array_type_changed`].
 - **Enums by variant name**, so inserting or reordering variants keeps a stored value's
   meaning [`enum_variant_inserted`]; with payloads, the payload is moved too.
 - **Numbers converted** when a field's type changes from one numeric type to another
