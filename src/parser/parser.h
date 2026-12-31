@@ -83,6 +83,8 @@ typedef struct DeclarationAttributes
     int is_before_reload;   // @before_reload: run on the old code just before a reload
     int is_after_reload;    // @after_reload: run on the new code just after a reload
     int is_reset_on_reload; // @reset_on_reload: a global back to its initial value on reloads
+    int reserved_room;      // @reserve_for_reload(N): bytes for the fields added while running
+    Token reserved_token;   // where it is written, when reserved_room is not 0
     int is_unused;
     int is_weak;
     int is_export;
@@ -101,6 +103,11 @@ typedef struct DeclarationAttributes
  * @brief Parses attributes (prefixed with @).
  */
 DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l);
+
+/**
+ * @brief Reports an @reserve_for_reload on what is not a struct (`what`: "a function"...).
+ */
+void reject_reserved_room(const DeclarationAttributes *attrs, const char *what);
 
 /**
  * @brief Starts `ctx` empty for a parse of `filename` (NULL when there is none yet) by

@@ -99,6 +99,7 @@ ASTNode *parse_trait(ParserContext *ctx, Lexer *l)
         if (lexer_peek(l).kind == TOK_AT)
         {
             attrs = parse_attributes(ctx, l);
+            reject_reserved_room(&attrs, "a method");
         }
 
         // Parse method signature: fn name(args...) -> ret;

@@ -40,6 +40,7 @@ static ASTNode *parse_impl_methods(ParserContext *ctx, Lexer *l, const char *tra
         if (lexer_peek(l).kind == TOK_AT)
         {
             attrs = parse_attributes(ctx, l);
+            reject_reserved_room(&attrs, "a method");
         }
 
         if (lexer_peek(l).kind == TOK_IDENT && lexer_peek(l).len == 5 &&

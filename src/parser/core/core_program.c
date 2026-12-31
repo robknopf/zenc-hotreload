@@ -236,6 +236,50 @@ static void add_linked_c_file(ParserContext *ctx, const char *path)
     }
 }
 
+// Whether the declaration the lexer is at is a struct's: `struct`, `opaque struct` or `extern
+// struct`.
+static int at_struct_declaration(Lexer *l)
+{
+    Token t = lexer_peek(l);
+    if (t.kind == TOK_OPAQUE || is_token(t, "extern"))
+    {
+        t = lexer_peek2(l);
+    }
+    return is_token(t, "struct");
+}
+
+// Gives the struct `s` the room of its @reserve_for_reload, or reports why it can't have any.
+static void reserve_room(ASTNode *s, const DeclarationAttributes *attrs)
+{
+    const char *why = NULL;
+    if (s->strct.is_incomplete)
+    {
+        why = "a declaration without fields: write it where the struct is defined";
+    }
+    else if (attrs->crepr_c_type)
+    {
+        why = "a @crepr struct, whose layout is the C type's";
+    }
+    else if (s->strct.is_packed)
+    {
+        why = "a @packed struct, whose exact size matters";
+    }
+    else if (attrs->vector_size > 0)
+    {
+        why = "a @vector struct, which is a SIMD value";
+    }
+    for (ASTNode *f = s->strct.fields; f && !why; f = f->next)
+    {
+        why = f->field.bit_width > 0 ? "a struct with bit-fields" : NULL;
+    }
+    if (why)
+    {
+        zerror_at(attrs->reserved_token, "@reserve_for_reload cannot be used on %s", why);
+        return;
+    }
+    s->strct.reserved_room = attrs->reserved_room;
+}
+
 static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
 {
     ASTNode *h = 0, *tl = 0;
@@ -310,6 +354,10 @@ static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
         ASTNode *s = 0;
         DeclarationAttributes attrs = parse_attributes(ctx, l);
         t = lexer_peek(l);
+        if (attrs.reserved_room && !at_struct_declaration(l))
+        {
+            reject_reserved_room(&attrs, is_token(t, "union") ? "a union" : "this declaration");
+        }
 
         // Standalone @link("path") directive
         if (attrs.link_path)
@@ -675,6 +723,10 @@ static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
             if (attrs.align)
             {
                 s->strct.align = attrs.align;
+            }
+            if (attrs.reserved_room && !s->strct.is_union)
+            {
+                reserve_room(s, &attrs);
             }
             if (attrs.is_deprecated && declared_type_c_name(s))
             {

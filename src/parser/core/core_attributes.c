@@ -124,6 +124,54 @@ static int parse_cfg_list(ParserContext *ctx, Lexer *l, int is_any, char **out, 
     return 1;
 }
 
+// @reserve_for_reload without a size reserves this many bytes. More than the limit is a mistake:
+// every object of the struct has them.
+#define DEFAULT_RESERVED_ROOM 32
+#define MAX_RESERVED_ROOM 65536
+
+// The `(N)` of @reserve_for_reload, which may be left out. Returns 0 after reporting an error.
+static int parse_reserved_room(Lexer *l, int *room)
+{
+    *room = DEFAULT_RESERVED_ROOM;
+    if (lexer_peek(l).kind != TOK_LPAREN)
+    {
+        return 1;
+    }
+    lexer_next(l);
+    Token num = lexer_next(l);
+    char *text = token_strdup(num);
+    char *end = text;
+    int is_hex = text[0] == '0' && (text[1] == 'x' || text[1] == 'X');
+    long bytes = num.kind == TOK_INT ? strtol(text, &end, is_hex ? 16 : 10) : 0;
+    int is_size = end != text && *end == 0 && bytes >= 1 && bytes <= MAX_RESERVED_ROOM;
+    zfree(text);
+    if (!is_size)
+    {
+        zpanic_at(num,
+                  "@reserve_for_reload takes a number of bytes from 1 to %d: "
+                  "@reserve_for_reload(%d)",
+                  MAX_RESERVED_ROOM, DEFAULT_RESERVED_ROOM);
+        return 0;
+    }
+    if (lexer_peek(l).kind != TOK_RPAREN)
+    {
+        zpanic_at(lexer_peek(l), "Expected ) after the size of @reserve_for_reload");
+        return 0;
+    }
+    lexer_next(l);
+    *room = (int)bytes;
+    return 1;
+}
+
+void reject_reserved_room(const DeclarationAttributes *attrs, const char *what)
+{
+    if (attrs->reserved_room)
+    {
+        zerror_at(attrs->reserved_token,
+                  "@reserve_for_reload can only be used on a struct, not on %s", what);
+    }
+}
+
 DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l)
 {
     DeclarationAttributes res;
@@ -205,6 +253,14 @@ DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l)
                     zpanic_at(lexer_peek(l), "Expected ) after vector size");
                     return (DeclarationAttributes){0};
                 }
+            }
+        }
+        else if (is_token(attr, "reserve_for_reload"))
+        {
+            res.reserved_token = attr;
+            if (!parse_reserved_room(l, &res.reserved_room))
+            {
+                return (DeclarationAttributes){0};
             }
         }
         else if (0 == strncmp(attr.start, "deprecated", 10) && 10 == attr.len)

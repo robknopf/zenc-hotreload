@@ -622,6 +622,7 @@ struct ASTNode
             int is_union;
             int is_packed;         // @packed attribute.
             int align;             // @align(N) attribute, 0 = default.
+            int reserved_room;     // @reserve_for_reload(N): N bytes (--reload), 0 = none.
             int is_incomplete;     // Forward declaration (prototype)
             int is_export;         // @export attribute
             Attribute *attributes; // Custom attributes
