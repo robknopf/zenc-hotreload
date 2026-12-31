@@ -130,11 +130,12 @@ raw {
 
     // A module's @thread_local statics, per thread (zc emits each through this: its
     // emit_reload_tls). tcc compiles a thread-local for a program's own thread-local block,
-    // which a module loaded later can't have, so the host keeps them, by key (`function#name`)
-    // and size, the same across versions: a thread's value lasts across reloads, as a kept
+    // which a module loaded later can't have, so the host keeps them, by key
+    // (`function#name:type`) and size, the same across versions: a thread's value lasts across reloads, as a kept
     // static's does, and goes when the thread ends. A thread's is made when it first uses it,
     // with the initial value of the version running then. `handle` is the version's own
-    // cache of the key's entry, found once.
+    // cache of the key's entry, found once. When a reload changes the type's layout, the entry is
+    // for old versions' code only (`gone`), and the new version's is made again (zr_tls_changed).
     #ifndef _WIN32
     #include <pthread.h>
     #endif
@@ -147,6 +148,7 @@ raw {
     #else
         pthread_key_t slot;
     #endif
+        const void *gone; // the Reloader whose last reload changed its type, or itself: for good
         struct ZrTls *next;
     } ZrTls;
     static ZrTls *zr_tls_all;
@@ -163,19 +165,27 @@ raw {
     static pthread_mutex_t zr_tls_lock = PTHREAD_MUTEX_INITIALIZER;
     #endif
 
+    static void zr_tls_hold(int on)
+    {
+    #ifdef _WIN32
+        if (!on) InterlockedExchange(&zr_tls_lock, 0);
+        else
+            while (InterlockedCompareExchange(&zr_tls_lock, 1, 0) != 0) Sleep(0);
+    #else
+        if (on) pthread_mutex_lock(&zr_tls_lock);
+        else pthread_mutex_unlock(&zr_tls_lock);
+    #endif
+    }
+
     void *zr_tls_get(void **handle, const char *key, size_t size, const void *init);
     void *zr_tls_get(void **handle, const char *key, size_t size, const void *init)
     {
         ZrTls *t = (ZrTls *)*handle;
         if (!t)
         {
-    #ifdef _WIN32
-            while (InterlockedCompareExchange(&zr_tls_lock, 1, 0) != 0) Sleep(0);
-    #else
-            pthread_mutex_lock(&zr_tls_lock);
-    #endif
+            zr_tls_hold(1);
             for (t = zr_tls_all; t; t = t->next)
-                if (t->size == size && !strcmp(t->key, key)) break;
+                if (!t->gone && t->size == size && !strcmp(t->key, key)) break;
             if (!t && (t = (ZrTls *)calloc(1, sizeof *t)) != NULL)
             {
                 int made;
@@ -198,11 +208,7 @@ raw {
                     t = NULL;
                 }
             }
-    #ifdef _WIN32
-            InterlockedExchange(&zr_tls_lock, 0);
-    #else
-            pthread_mutex_unlock(&zr_tls_lock);
-    #endif
+            zr_tls_hold(0);
             if (!t)
             {
                 fprintf(stderr, "reload: no thread-local storage left for %s\n", key);
@@ -6281,6 +6287,46 @@ raw {
         return NULL;
     }
 
+    // Whether the @thread_local static `t` holds by value a type that changed between the versions.
+    static int zr_tls_type_changed(const ZrTls *t, const ZcManifest *was, const ZcManifest *now)
+    {
+        const char *type = strchr(t->key, ':');
+        char base[256];
+        if (!type || strchr(type, '*')) return 0;
+        zr_base_type(type + 1, base, sizeof base);
+        return base[0] && zr_mf_changed(was, now, base, 0, NULL);
+    }
+
+    // After a reload: the @thread_local statics whose type's layout changed start again in every
+    // thread. Their values are their threads', which can't be moved from here.
+    static void zr_tls_changed(ZrReloader *r, FILE *log)
+    {
+        int n = 0;
+        zr_tls_hold(1);
+        for (ZrTls *t = zr_tls_all; t; t = t->next)
+        {
+            if (t->gone == r) t->gone = t; // (that reload won't be undone any more)
+            if (t->gone || !zr_tls_type_changed(t, r->types_prev, r->types_now)) continue;
+            t->gone = r;
+            const char *type = strchr(t->key, ':');
+            fprintf(log, "%s%.*s (its type changed: %s)", n++ ? ", " : "reload: thread-locals back to their "
+                    "initial values, in every thread: ", (int)(type - t->key), t->key, type + 1);
+        }
+        zr_tls_hold(0);
+        if (n) fputc('\n', log);
+    }
+
+    // That reload undone, after a crash: the version before's are there again, and those the
+    // crashed version made in place of them aren't used again.
+    static void zr_tls_undo(ZrReloader *r, const ZcManifest *crashed, const ZcManifest *back)
+    {
+        zr_tls_hold(1);
+        for (ZrTls *t = zr_tls_all; t; t = t->next)
+            if (t->gone == r) t->gone = NULL;
+            else if (!t->gone && zr_tls_type_changed(t, back, crashed)) t->gone = t;
+        zr_tls_hold(0);
+    }
+
     // ---- Stubs: what a function's address is ---------------------------------------------
     //
     // Every place a version takes the address of one of its own functions (a function
@@ -7541,6 +7587,7 @@ raw {
         r->types_prev = crashed_types; // for the checks below: from the crashed to the one before
         r->undoing = 1;
         zr_stubs_undo(r, r->version, r->types_now, &r->current);
+        zr_tls_undo(r, crashed_types, r->types_now);
     #ifdef ZR_FORWARD
         // The crashed version's functions run the replaced version's, where the call means
         // the same (outside any name's followers: they are never moved again).
@@ -8052,6 +8099,7 @@ raw {
         zr_store_settle(r, 1); // the values are in the storage they keep from now on
         if (r->current.owns_globals && r->store) zr_keep_old_vtables(r);
         if (r->types_prev && r->types_now && log) zr_reset_globals(r, log);
+        if (r->types_prev && r->types_now) zr_tls_changed(r, log ? log : stderr);
         // (Functions by address are for libtcc's loading: with the Reloader's, a function
         // pointer is a stub, which knows its name.)
         if (!r->current.im) zr_note_fns(r, r->types_now);

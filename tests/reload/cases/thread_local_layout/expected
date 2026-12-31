@@ -1,0 +1,25 @@
+--- step 1
+version 1: 11 6
+--- step 2
+reload: changes in version 2:
+reload:   Tally: misses moved from byte 4 to 0, hits moved from byte 0 to 4
+reload: thread-locals back to their initial values, in every thread: bump#mine (its type changed: Tally)
+Tally changed: yes
+version 2: 11 7
+--- step 3
+Tally changed: no
+version 3: 12 8
+--- step 4
+reload: changes in version 4:
+reload:   Tally: hits moved from byte 4 to 0, misses moved from byte 0 to 4
+reload: thread-locals back to their initial values, in every thread: bump#mine (its type changed: Tally)
+Tally changed: yes
+version 4: 11 9
+(crashed)
+version 3: 13 10
+--- step 5
+reload: changes in version 4:
+reload:   Tally: hits moved from byte 4 to 0, misses moved from byte 0 to 4
+reload: thread-locals back to their initial values, in every thread: bump#mine (its type changed: Tally)
+Tally changed: yes
+version 5: 11 11

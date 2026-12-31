@@ -1,0 +1,21 @@
+// A @thread_local static of a struct whose fields change places, its size staying the same (version
+// 2): it starts again from its initial value, and one of another type (kept) goes on. Version 3
+// changes nothing. Version 4 puts the fields back and crashes, so version 3's value is there again,
+// and version 5, with the same fields as 4, doesn't find what 4 counted.
+import "std/thread.zc"
+import "std/io.zc"
+struct Tally { hits: int; misses: int; }
+fn bump() -> int {
+    @thread_local static let mine = Tally{hits: 10, misses: 20};
+    mine.hits = mine.hits + 1;
+    return mine.hits;
+}
+fn missed() -> int {
+    @thread_local static let kept: int = 5;
+    kept = kept + 1;
+    return kept;
+}
+@link_name("reload_step")
+fn reload_step(state: void*) {
+    println(f"version 5: {bump()} {missed()}");
+}

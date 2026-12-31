@@ -628,6 +628,7 @@ The lines:
 | `moved the globals: ...`, `moved the state (T) to the new layout: ...` | what moving did that wasn't simply keeping a value: added, renamed, dropped, converted, not carried |
 | `hp dropped (if it was renamed, to what isn't known: 2 of type int32_t gone, 1 added)` | fields of `hp`'s type were added too, but which of them it became, if any, can't be told, so its value isn't moved [`field_renamed_ambiguous`] |
 | `back to their initial values: ...` | globals reset: `@reset_on_reload`, or an edited initial value |
+| `thread-locals back to their initial values, in every thread: ...` | `@thread_local` statics whose type's layout changed |
 | `function pointers in the state: ...` | which now call the new code, and which still call the old, and why |
 | `old code still runs for: ...` | old functions that don't run the new code, and why: signature changed, a type they take or return changed, or gone |
 
@@ -722,7 +723,8 @@ for that.
   per thread, and the host keeps it: zc gives it storage per thread from the host
   (`zr_tls_get`), by its function and name, so a thread's value lasts across reloads, and a
   new thread starts from the initial value of the version running then
-  [`thread_local_per_thread`].
+  [`thread_local_per_thread`]. When its type's layout changes, it starts again in every thread,
+  and the reload says so [`thread_local_layout`].
 
 **Other limits.**
 

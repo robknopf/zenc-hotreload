@@ -407,8 +407,10 @@ int emit_reload_tls(ParserContext *ctx, ASTNode *node)
         snprintf(global_key, sizeof(global_key), "#%s", node->var_decl.name); // (at file scope)
         key = global_key;
     }
+    // (and its type, which says when a kept value is no longer one of it)
+    char *type_name = type_to_c_string(type, 0);
     int id = ctx->cg.reload_tls_emitted++;
-    char tname[48], buf[512];
+    char tname[48], buf[768];
     snprintf(tname, sizeof(tname), "_zt_t_%d", id);
     EMIT(ctx, "/* @thread_local %s: per thread, kept by the reload host as \"%s\" */ typedef ",
          node->var_decl.name, key);
@@ -425,8 +427,9 @@ int emit_reload_tls(ParserContext *ctx, ASTNode *node)
         init = init_ref;
     }
     EMIT(ctx, "static void *_zt_h_%d;\n", id);
-    snprintf(buf, sizeof(buf), "(*(%s *)zr_tls_get(&_zt_h_%d, \"%s\", sizeof(%s), %s))", tname, id,
-             key, tname, init);
+    snprintf(buf, sizeof(buf), "(*(%s *)zr_tls_get(&_zt_h_%d, \"%s:%s\", sizeof(%s), %s))", tname,
+             id, key, type_name, tname, init);
+    zfree(type_name);
     reload_local_declared(ctx, node->var_decl.name, xstrdup(buf));
     return 1;
 }
