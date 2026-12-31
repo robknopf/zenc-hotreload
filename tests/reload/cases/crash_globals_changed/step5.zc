@@ -1,0 +1,20 @@
+// A crash in a version that renamed a global (one gone, one added) and retyped another: the
+// version before runs again on its own; in the next version the added one starts from its
+// initial value, as at any reload that adds it, and the retyped one has the running version's
+// value. Then the names of the first version again.
+import "std/io.zc"
+fn crash(at: int) -> int {
+    let p = (int*)(usize)at; // 0: a write to address 0
+    *p = 1;
+    return 0;
+}
+let score: int = 5;
+let kept: int = 100;
+let count: int = 0;
+@link_name("reload_step")
+fn reload_step(_state: void*) {
+    score = score + 1;
+    kept = kept + 1;
+    count = count + 1;
+    println(f"version 5: score {score} kept {kept} count {count}");
+}

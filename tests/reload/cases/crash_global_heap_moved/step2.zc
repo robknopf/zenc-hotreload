@@ -1,0 +1,27 @@
+// A crash in a version that changed the layout of a global and of what it points to on the heap:
+// the next reload starts from the version before's global, and moves the blocks it points to.
+import "std/io.zc"
+import "std/mem.zc"
+import "std/vec.zc"
+fn crash(at: int) -> int {
+    let p = (int*)(usize)at; // 0: a write to address 0
+    *p = 1;
+    return 0;
+}
+struct Node { pad: i64; hp: int; next: Node*; }
+struct World { pad: i64; head: Node*; hp: int*; nodes: Vec<Node>; }
+let world: World;
+@link_name("reload_step")
+fn reload_step(_state: void*) {
+    if world.head == NULL {
+        world.head = alloc<Node>();
+        world.head.next = world.head;
+        world.hp = &world.head.hp;
+        world.nodes = Vec<Node>::new();
+        world.nodes.push(Node{hp: 50, next: world.head});
+    }
+    *world.hp = *world.hp + 1;
+    world.nodes.data[0].hp = world.nodes.data[0].hp + 1;
+    println(f"version 2: head {world.head.hp} next {world.head.next.hp} nodes {(int)world.nodes.length()} first {world.nodes[0].hp} its next {world.nodes[0].next.hp}");
+    crash(0);
+}

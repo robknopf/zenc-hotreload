@@ -384,6 +384,9 @@ raw {
         // needs, and what happened.
         int can_roll_back;           // the last reload can be undone: its version is kept
         unsigned char *state_before; // the host's block before the last reload moved it
+        int store_changed;           // the last reload changed the store (zr_store_replaced):
+        ZcMfGlobal *store_before;    // what it was, whose storage the version before runs on
+        unsigned nstore_before;
         unsigned nfwd_before;        // r->nfwd then: later entries are the replaced version's
         int broken;                  // crashed with nothing to go back to: calls are skipped
         int crashes;
@@ -4439,13 +4442,33 @@ raw {
         r->nstore = 0;
     }
 
-    // The store as it was before zr_store_extend: dropped (`keep`), or put back.
+    // What a crash would put the store back to, dropped: the reload that changed it can't be
+    // undone any more.
+    static void zr_store_before_drop(ZrReloader *r)
+    {
+        zr_globals_free(r->store_before, r->nstore_before);
+        r->store_before = NULL;
+        r->nstore_before = 0;
+        r->store_changed = 0;
+    }
+
+    // The version now running uses another store than the one before it, `was` (NULL if that
+    // one had no globals): kept, to put back if the new version crashes (zr_store_undo).
+    static void zr_store_replaced(ZrReloader *r, ZcMfGlobal *was, unsigned nwas)
+    {
+        zr_store_before_drop(r);
+        r->store_before = was;
+        r->nstore_before = nwas;
+        r->store_changed = 1;
+    }
+
+    // The store as it was before zr_store_extend: replaced for good (`keep`), or put back.
     static void zr_store_settle(ZrReloader *r, int keep)
     {
         if (!r->store_prev) return;
         if (keep)
         {
-            zr_globals_free(r->store_prev, r->nstore_prev);
+            zr_store_replaced(r, r->store_prev, r->nstore_prev);
             for (unsigned i = 0; i < r->nstore; i++) r->store[i].flags &= ~(unsigned)ZR_FRESH;
         }
         else
@@ -4529,7 +4552,9 @@ raw {
     // The globals of `m`, from the version that owns them, as the ones to share from now on.
     static void zr_store_set(ZrReloader *r, const ZcManifest *m)
     {
-        zr_store_free(r);
+        zr_store_replaced(r, r->store, r->nstore);
+        r->store = NULL;
+        r->nstore = 0;
         if (!m || !m->nglobals) return;
         r->store = (ZcMfGlobal *)calloc(m->nglobals, sizeof(ZcMfGlobal));
         if (!r->store) return;
@@ -5220,6 +5245,22 @@ raw {
             o->size = g->size;
             o->addr = g->addr;
         }
+    }
+
+    // The last reload's change of the store undone: the version before runs on the storage the
+    // store had for it, so that is where the next reload finds the globals, in the layout of
+    // that version's manifest. The storage the crashed version had stays, with what it did
+    // there (something may point into it); its vtables are refreshed like any old ones.
+    static void zr_store_undo(ZrReloader *r)
+    {
+        if (!r->store_changed) return;
+        zr_keep_old_vtables(r);
+        zr_store_free(r);
+        r->store = r->store_before;
+        r->nstore = r->nstore_before;
+        r->store_before = NULL;
+        r->nstore_before = 0;
+        r->store_changed = 0;
     }
 
     // ---- Function pointers that follow the new code ------------------------------------
@@ -6649,6 +6690,7 @@ raw {
     #endif
         // The heap: the pointers the reload changed where they were, and the table's blocks.
         zr_heap_undo(r);
+        zr_store_undo(r);
         // The host's block: as it is, if the reload didn't change its type (what the frames
         // that did run did to it is kept); else as it was before the reload moved it.
         if (r->state && r->state_before)
@@ -7025,6 +7067,7 @@ raw {
         r->broken = 0;
         r->can_roll_back = !first && keep_current;
         r->nfwd_before = r->nfwd;
+        zr_store_before_drop(r);
         if (r->can_roll_back && r->state)
         {
             unsigned char *snap = (unsigned char *)realloc(r->state_before, r->state_size);
@@ -7185,6 +7228,7 @@ raw {
         zr_mf_free(r->types_now);
         zr_mf_free(r->types_prev);
         zr_store_settle(r, 1);
+        zr_store_before_drop(r);
         zr_store_free(r);
         for (unsigned i = 0; i < r->nblocks; i++) zr_aligned_free(r->blocks[i]);
         // (the old blocks are left: the host may still read the state)

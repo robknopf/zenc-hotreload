@@ -1,0 +1,16 @@
+--- step 1
+area 7
+version 1
+--- step 2
+area 14
+version 2
+(crashed)
+made
+area 7
+version 1
+--- step 3
+area 21 sides 4
+version 3
+--- step 4
+area 28 sides 4
+version 4

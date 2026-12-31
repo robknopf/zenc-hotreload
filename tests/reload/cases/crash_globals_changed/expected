@@ -1,0 +1,23 @@
+--- step 1
+version 1: score 6 kept 101 count 1
+--- step 2
+reload: changes in version 2:
+reload:   globals: points added, count retyped from int32_t to int64_t, score removed
+reload: moved the globals: count converted from int32_t to int64_t
+version 2: points 6 kept 102 count 11
+(crashed)
+version 1: score 7 kept 103 count 2
+--- step 3
+reload: changes in version 2:
+reload:   globals: points added, count retyped from int32_t to int64_t, score removed
+reload: moved the globals: count converted from int32_t to int64_t
+version 3: points 6 kept 104 count 3
+--- step 4
+version 4: points 7 kept 105 count 13
+(crashed)
+version 3: points 8 kept 106 count 14
+--- step 5
+reload: changes in version 3:
+reload:   globals: score added, count retyped from int64_t to int32_t, points removed
+reload: moved the globals: count converted from int64_t to int32_t
+version 5: score 8 kept 107 count 15

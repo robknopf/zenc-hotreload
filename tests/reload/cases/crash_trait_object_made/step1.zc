@@ -1,0 +1,22 @@
+// A trait object that a version made before it crashed, of a trait whose methods it changed: the
+// version before leaves it alone, and the next versions of that trait call their own methods
+// through it (its vtable is in the crashed version's storage, refreshed at each reload).
+import "std/io.zc"
+import "std/mem.zc"
+fn crash(at: int) -> int {
+    let p = (int*)(usize)at; // 0: a write to address 0
+    *p = 1;
+    return 0;
+}
+trait Shape { fn area(self) -> int; }
+struct Sq { n: int; }
+impl Shape for Sq { fn area(self) -> int { return self.n * 1; } }
+struct State { shape: Shape; made: bool; sq: Sq; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    state.sq.n = 7;
+    if state.made { println("made"); }
+    let s: Shape = &state.sq;
+    println(f"area {s.area()}");
+    println("version 1");
+}

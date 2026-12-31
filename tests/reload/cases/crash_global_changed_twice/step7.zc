@@ -1,0 +1,20 @@
+// Two versions in a row that change the layout of a global and crash, then the source of the
+// first version again, then a layout change that runs: the value is always the running
+// version's.
+import "std/io.zc"
+fn crash(at: int) -> int {
+    let p = (int*)(usize)at; // 0: a write to address 0
+    *p = 1;
+    return 0;
+}
+struct G { more: i64; n: int; }
+let g: G;
+struct State { value: int*; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    static let own: G;
+    if state.value == NULL { state.value = &g.n; }
+    g.n = g.n + 1;
+    own.n = own.n + 10;
+    println(f"version 7: g {g.n} own {own.n} value {*state.value}");
+}

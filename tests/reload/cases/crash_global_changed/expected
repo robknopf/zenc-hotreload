@@ -1,0 +1,18 @@
+--- step 1
+version 1: g 1 own 10 value 1
+--- step 2
+reload: changes in version 2:
+reload:   G: size 4 -> 16 bytes, alignment 4 -> 8, pad added at byte 0, n moved from byte 0 to 8
+reload:   globals: g's type G changed, _zs_reload_step_own's type G changed
+reload: moved the globals: g.pad added, _zs_reload_step_own.pad added
+version 2: g 2 own 20 value 1
+(crashed)
+version 1: g 2 own 20 value 2
+--- step 3
+reload: changes in version 2:
+reload:   G: size 4 -> 16 bytes, alignment 4 -> 8, pad added at byte 0, n moved from byte 0 to 8
+reload:   globals: g's type G changed, _zs_reload_step_own's type G changed
+reload: moved the globals: g.pad added, _zs_reload_step_own.pad added
+version 3: g 3 own 30 value 2
+--- step 4
+version 4: g 4 own 40 value 2

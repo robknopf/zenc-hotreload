@@ -1,0 +1,14 @@
+--- step 1
+version 1
+--- step 2
+reload: changes in version 2:
+reload:   globals: n added
+version 2: n 6
+(crashed)
+version 1
+--- step 3
+reload: changes in version 2:
+reload:   globals: n added
+version 3: n 6
+--- step 4
+version 4: n 7

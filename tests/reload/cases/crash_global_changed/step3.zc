@@ -1,0 +1,21 @@
+// A crash in a version whose reload changed the layout of a global and of a static local: the
+// version before runs again on its own storage, and the next reload moves the values from
+// there, not from the storage the crashed version had. A pointer to the global (state.value)
+// still points at the storage it was taken from.
+import "std/io.zc"
+fn crash(at: int) -> int {
+    let p = (int*)(usize)at; // 0: a write to address 0
+    *p = 1;
+    return 0;
+}
+struct G { pad: i64; n: int; }
+let g: G;
+struct State { value: int*; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    static let own: G;
+    if state.value == NULL { state.value = &g.n; }
+    g.n = g.n + 1;
+    own.n = own.n + 10;
+    println(f"version 3: g {g.n} own {own.n} value {*state.value}");
+}
