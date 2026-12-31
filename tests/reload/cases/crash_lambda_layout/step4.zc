@@ -1,0 +1,25 @@
+// A closure made by a version that crashed (2), of a lambda only that version had, kept in a global.
+// It captured a Foe with a field that no other version has. The version before runs again; the
+// next (3) has the lambda too, and Foe as version 1 has it: the closure is compared with the
+// version that made it, so it stays on its code. The one beside it, which captured no Foe, runs
+// version 3's. The same again with a version (4) that captures the same and crashes.
+import "std/io.zc"
+struct Foe { hp: int; }
+struct State { step: int; }
+struct Kept { have: bool; caught: fn() -> int; plain: fn() -> int; }
+let kept: Kept;
+fn make() {
+    let foe = Foe{hp: 40};
+    let k = 7;
+    kept.caught = fn() -> int { return foe.hp + 400; };
+    kept.plain = fn() -> int { return k + 400; };
+    kept.have = true;
+}
+fn crash(at: int) { let p = (int*)(usize)at; *p = 1; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    state.step = state.step + 1;
+    if kept.have { println(f"version 4: caught {kept.caught()} plain {kept.plain()}"); }
+    else { println("version 4: none"); }
+    crash(0);
+}

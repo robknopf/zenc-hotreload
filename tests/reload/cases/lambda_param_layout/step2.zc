@@ -1,0 +1,26 @@
+// Closures that take or return by value, or take a pointer to, a struct whose layout changes in
+// version 2 (Hit), or that gets a field in its reserved room, which can put it in other registers
+// (Spark). What they are given is the caller's, new code, so they run the new code too.
+import "std/io.zc"
+struct Hit { gold: i64; hp: int; }
+@reserve_for_reload(8)
+struct Spark { heat: int; force: f64; }
+struct State {
+    set: bool; hit: Hit; spark: Spark;
+    take: fn(Hit) -> int; give: fn(int) -> Hit; point: fn(Hit*) -> int; burn: fn(Spark) -> int;
+}
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if !state.set {
+        state.set = true;
+        state.hit.hp = 5;
+        state.spark.heat = 6;
+        let k = 1;
+        state.take = fn(h: Hit) -> int { return h.hp * 10 + k + 200; };
+        state.give = fn(hp: int) -> Hit { return Hit{hp: hp * 10 + k + 200}; };
+        state.point = fn(h: Hit*) -> int { return h.hp * 10 + k + 200; };
+        state.burn = fn(s: Spark) -> int { return s.heat * 10 + k + 200; };
+    }
+    let given = state.give(7);
+    println(f"version 2: {state.take(state.hit)} {given.hp} {state.point(&state.hit)} {state.burn(state.spark)}");
+}

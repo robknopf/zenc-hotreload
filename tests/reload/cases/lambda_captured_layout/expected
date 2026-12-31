@@ -1,0 +1,38 @@
+--- step 1
+version 1
+made by version 1: 1010 1020 1030 1040 1050 1070 1060 1070, pt 1200, whole 1090
+--- step 2
+reload: changes in version 2:
+reload:   Foe: size 4 -> 16 bytes, alignment 4 -> 8, gold added at byte 0, hp moved from byte 0 to 8
+reload:   Option<Foe>: size 8 -> 24 bytes, alignment 4 -> 8, val resized from 4 to 16 bytes, val moved from byte 4 to 8
+reload:   Room: size 8 -> 24 bytes, alignment 4 -> 8, foe resized from 4 to 16 bytes, foe moved from byte 4 to 8
+reload:   Seen: size 8 -> 24 bytes, alignment 4 -> 8, data resized from 4 to 16 bytes, data moved from byte 4 to 8
+reload:   State: size 288 -> 296 bytes, own resized from 4 to 16 bytes, 4 fields shifted down 8 bytes (whole to mid)
+reload:   also changed: Vec<Foe> (holds Foe)
+reload: moved the state (State) to the new layout: own.gold added
+reload: moved the heap: 1 block to the new layout, 1 pointer to it, keeping 4 bytes of old blocks (4 bytes in all): state.foe->gold added
+reload: old code still runs for: a lambda in make_mid, to state.mid (it captured a Foe, which changed), a lambda in make, to state.old[] (it captured a Foe, which changed), a lambda in make, to state.old[]~2 (it captured a Room, which changed), a lambda in make, to state.old[]~3 (it captured a Foe, which changed), and 5 more
+Foe changed: yes
+version 2
+made by version 1: 1010 1020 1030 1040 1050 1070 1060 1070, pt 2200, whole 2090
+made by version 2: 2080
+--- step 3
+Foe changed: no
+version 3
+made by version 1: 1010 1020 1030 1040 1050 1070 1060 1070, pt 3200, whole 3090
+made by version 2: 3080
+--- step 4
+reload: changes in version 4:
+reload:   Foe: size 16 -> 24 bytes, tag added at byte 8, hp moved from byte 8 to 16
+reload:   Option<Foe>: size 24 -> 32 bytes, val resized from 16 to 24 bytes
+reload:   Room: size 24 -> 32 bytes, foe resized from 16 to 24 bytes
+reload:   Seen: size 24 -> 32 bytes, data resized from 16 to 24 bytes
+reload:   State: size 296 -> 304 bytes, own resized from 16 to 24 bytes, 4 fields shifted down 8 bytes (whole to mid)
+reload:   also changed: Vec<Foe> (holds Foe)
+reload: moved the state (State) to the new layout: own.tag added
+reload: moved the heap: 1 block to the new layout, 1 pointer to it, keeping 16 bytes of old blocks (20 bytes in all): state.foe->tag added
+reload: old code still runs for: a lambda in make_mid, to state.mid (it captured a Foe, which changed), a lambda in make, to state.old[] (it captured a Foe, which changed), a lambda in make, to state.old[]~2 (it captured a Room, which changed), a lambda in make, to state.old[]~3 (it captured a Foe, which changed), and 5 more
+Foe changed: yes
+version 4
+made by version 1: 1010 1020 1030 1040 1050 1070 1060 1070, pt 4200, whole 4090
+made by version 2: 3080

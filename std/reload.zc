@@ -300,6 +300,13 @@ raw {
     typedef struct { unsigned format; const char *zc_version; unsigned ntypes; const ZcMfType *types; unsigned nglobals; const ZcMfGlobal *globals; unsigned nfuncs; const ZcMfFunc *funcs; } ZcManifest;
     typedef struct { const char *c_name; const char *key; const char *sig; unsigned long long hash; } ZcMfLambda;
     #endif
+    // The C types of what a lambda captures (ending with a NULL), returned by
+    // `_zc_manifest_captures()`, which only a module with one that does has, and no zc before
+    // these had.
+    #ifndef ZC_MANIFEST_CAPTURES
+    #define ZC_MANIFEST_CAPTURES
+    typedef struct { const char *c_name; const char *const *types; } ZcMfCaptures;
+    #endif
     // A struct's reserved room (@reserve_for_reload), returned by `_zc_manifest_rooms()`, which
     // only a module with such a struct has, and no zc before these had: where it is, its bytes,
     // where what is in it ends (fields and gaps, from its start), and whether the struct is laid
@@ -447,9 +454,14 @@ raw {
             unsigned long long lhash;
             const char *before_lkey, *before_lsig;
             unsigned long long before_lhash;
+            // The types as the version that made its closures had them, if that isn't the one
+            // running or one like it: one that crashed (of crashed_types); and before.
+            const ZcManifest *types, *before_types;
             int drop; // the lambda's drop function, not the lambda
         } *fs;
         unsigned nfs, fs_cap;
+        ZcManifest **crashed_types; // of versions that crashed and left closures (ZrStub.types)
+        unsigned ncrashed_types;
         unsigned *fs_by_name, *fs_by_addr; // index + 1, or 0
         unsigned fs_name_cap, fs_addr_cap;
         // Old versions released (zr_release): what was copied out of them, the writable
@@ -6181,6 +6193,90 @@ raw {
         return NULL;
     }
 
+    // What a closure captured isn't moved: it stays as the version that made the closure had it.
+    // So the new version's lambda reads a value of C type `ctype` in it wrong if the type
+    // changed, or if the value holds, at any depth, a pointer to one that did, which still points
+    // to where that was (but one to `st`, the host's block, which is moved in place). Then the
+    // type is in `out`, and `far` is 1 if it's only pointed to. `seen`: types being looked into.
+    static int zr_captured_changed(const ZcManifest *was_m, const ZcManifest *now_m, const char *st,
+                                   const char *ctype, char *out, size_t n, int *far,
+                                   const ZcMfType **seen, int depth)
+    {
+        char base[256];
+        zr_base_type(ctype, base, sizeof base);
+        const ZcMfType *a = base[0] ? zr_mf_find(was_m, base) : NULL, *b = a ? zr_mf_find(now_m, base) : NULL;
+        if (!a) return 0;
+        *far = strchr(ctype, '*') != NULL;
+        if (*far && st && !strcmp(base, st)) return 0;
+        if (!b || zr_mf_changed(was_m, now_m, base, 0, NULL))
+        {
+            snprintf(out, n, "%s", zr_s(a->zc_name ? a->zc_name : a->c_name));
+            return 1;
+        }
+        if (*far) return 0;
+        for (int i = 0; i < depth; i++)
+            if (seen[i] == a) return 0;
+        if (depth == 64) return 0;
+        seen[depth] = a;
+        for (unsigned i = 0; i < a->nfields + a->nvariants; i++)
+        {
+            const char *t = i < a->nfields ? a->fields[i].type : a->variants[i - a->nfields].payload;
+            if (t && zr_captured_changed(was_m, now_m, st, t, out, n, far, seen, depth + 1)) return 1;
+        }
+        char buf[256];
+        const char *elem = NULL;
+        return zr_container(a, buf, sizeof buf, &elem) && elem &&
+               zr_captured_changed(was_m, now_m, st, elem, out, n, far, seen, depth + 1);
+    }
+
+    // The C types of what the lambda `c_name` of version `v` captures, or NULL.
+    static const char *const *zr_captures(ZrVersion *v, const char *c_name)
+    {
+        const ZcMfCaptures *(*get)(void) =
+            (const ZcMfCaptures *(*)(void))zr_sym(v, "_zc_manifest_captures");
+        for (const ZcMfCaptures *t = get ? get() : NULL; t && t->c_name; t++)
+            if (!strcmp(t->c_name, c_name)) return t->types;
+        return NULL;
+    }
+
+    // The type of the host's block, if a lambda of these types (or NULL) captured a pointer to it
+    // and the last reload changed its layout; or NULL. The block was moved: old code reads it wrong.
+    static const char *zr_captured_state(ZrReloader *r, const char *const *types)
+    {
+        int amb = 0;
+        const char *st = r->state && types ? zr_state_type(r, r->types_now, &amb) : NULL;
+        if (!st || amb || !zr_mf_changed(r->types_prev, r->types_now, st, 0, NULL)) return NULL;
+        char base[256];
+        for (; *types; types++)
+        {
+            zr_base_type(*types, base, sizeof base);
+            if (strchr(*types, '*') && !strcmp(base, st)) return st;
+        }
+        return NULL;
+    }
+
+    // Why a closure made by a version with the types `was_m` can't run the current version's
+    // lambda that takes and captures the same, `types` (or NULL): one changed. NULL if none did.
+    static const char *zr_captures_why(ZrReloader *r, const ZcManifest *was_m,
+                                           const char *const *types, char *why, size_t n)
+    {
+        const ZcManifest *now_m = r->types_now;
+        if (!types || !was_m || !now_m) return NULL;
+        int amb = 0, far = 0;
+        const char *st = r->state ? zr_state_type(r, now_m, &amb) : NULL;
+        const ZcMfType *seen[64];
+        char base[256];
+        for (; *types; types++)
+        {
+            if (!zr_captured_changed(was_m, now_m, amb ? NULL : st, *types, base, sizeof base, &far, seen, 0))
+                continue;
+            snprintf(why, n, far ? "it captured a pointer to a %s, which changed" : "it captured a %s, which changed",
+                     base);
+            return why;
+        }
+        return NULL;
+    }
+
     // ---- Stubs: what a function's address is ---------------------------------------------
     //
     // Every place a version takes the address of one of its own functions (a function
@@ -6466,6 +6562,25 @@ raw {
         return NULL;
     }
 
+    // Frees the manifests in crashed_types that no stub needs, or `all`.
+    static void zr_crashed_types_drop(ZrReloader *r, int all)
+    {
+        unsigned kept = 0;
+        for (unsigned i = 0; i < r->ncrashed_types; i++)
+        {
+            ZcManifest *m = r->crashed_types[i];
+            int used = 0;
+            for (unsigned k = 0; k < r->nfs && !used && !all; k++)
+                used = r->fs[k].types == m || r->fs[k].before_types == m;
+            if (used) r->crashed_types[kept++] = m;
+            else zr_mf_free(m);
+        }
+        r->ncrashed_types = kept;
+        if (!all) return;
+        free(r->crashed_types);
+        r->crashed_types = NULL;
+    }
+
     // After a reload: each stub following its name, to the new version's function, or pinned
     // where it is; then the new version's references to its functions, to their stubs. What
     // stays on old code (of functions the manifests list) is noted in `log`.
@@ -6481,16 +6596,36 @@ raw {
         for (unsigned i = 0; i < r->nfs; i++)
         {
             struct ZrStub *st = &r->fs[i];
-            if (st->pinned) continue;
+            if (st->pinned)
+            {
+                st->types = st->before_types = NULL;
+                continue;
+            }
             st->before_name = st->name;
             st->before_lkey = st->lkey;
             st->before_lsig = st->lsig;
             st->before_lhash = st->lhash;
+            st->before_types = st->types;
+            st->types = NULL;
             if (st->lsig && lam_now)
             {
                 // A lambda: to the same lambda in the new version (zr_lambda_match).
                 const char *lwhy = NULL;
                 const ZcMfLambda *m = zr_lambda_match(lam_was, lam_now, st, &lwhy);
+                const char *const *captures =
+                    m ? zr_captures(v, m->c_name)
+                      : r->old_count ? zr_captures(&r->old[r->old_count - 1], st->before_name) : NULL;
+                if (m) lwhy = zr_captures_why(r, st->before_types ? st->before_types : r->types_prev,
+                                                  captures, why_buf, sizeof why_buf);
+                if (lwhy) m = NULL;
+                char stale[512];
+                const char *moved = m ? NULL : zr_captured_state(r, captures);
+                if (moved)
+                {
+                    snprintf(stale, sizeof stale, "%s; it also captured a pointer to the state, a %s, which "
+                             "its old code reads wrong now: make the closure again", lwhy ? lwhy : "it's gone", moved);
+                    lwhy = stale;
+                }
                 char nm[80];
                 if (m) snprintf(nm, sizeof nm, "%s%s", m->c_name, st->drop ? "_drop" : "");
                 void *lto = m ? zr_sym(v, nm) : NULL;
@@ -6546,6 +6681,7 @@ raw {
         }
         if (n_kept > 4) fprintf(log, ", and %d more", n_kept - 4);
         if (n_kept) fputc('\n', log);
+        zr_crashed_types_drop(r, 0);
     #ifdef ZR_LOADER
         ZlImage *im = v->im;
         for (unsigned k = 0; im && k < im->nrefs; k++)
@@ -6590,6 +6726,7 @@ raw {
             st->lkey = st->before_lkey;
             st->lsig = st->before_lsig;
             st->lhash = st->before_lhash;
+            st->types = st->before_types;
             if (st->pinned)
             {
                 st->pinned = 0;
@@ -6610,6 +6747,16 @@ raw {
                 st->pinned = 1;
                 st->why = "made by a version that crashed";
             }
+        }
+        // A lambda only the crashed version had stays on its code, and its closures have what
+        // they captured as that version laid it out: what the next one is compared with. From
+        // now on the stub is an earlier version's, for undoing that one.
+        for (unsigned i = 0; i < r->nfs; i++)
+        {
+            struct ZrStub *st = &r->fs[i];
+            if (st->made_in != crashed || st->pinned || !st->lsig) continue;
+            st->types = r->types_prev;
+            st->made_in = st->changed_in = crashed - 1;
         }
         free(to.slot);
     }
@@ -7416,7 +7563,26 @@ raw {
         zr_repoint_state(r, stderr);
         r->undoing = 0;
         zr_rooms_after_crash(r->types_now, r->types_prev);
-        zr_mf_free(r->types_prev);
+        int closures = 0;
+        for (unsigned i = 0; i < r->nfs && !closures; i++) closures = r->fs[i].types == r->types_prev;
+        ZcManifest **grown = closures ? (ZcManifest **)realloc(r->crashed_types, (r->ncrashed_types + 1) *
+                                                               sizeof(*grown)) : NULL;
+        if (grown)
+        {
+            r->crashed_types = grown;
+            r->crashed_types[r->ncrashed_types++] = r->types_prev;
+        }
+        else
+        {
+            for (unsigned i = 0; closures && i < r->nfs; i++)
+                if (r->fs[i].types == r->types_prev)
+                {
+                    r->fs[i].types = NULL;
+                    r->fs[i].pinned = 1; // (no memory: its types aren't known any more)
+                    r->fs[i].why = "made by a version that crashed";
+                }
+            zr_mf_free(r->types_prev);
+        }
         r->types_prev = NULL;
         r->version--;
         r->can_roll_back = 0;
@@ -7990,6 +8156,7 @@ raw {
         zr_version_delete(&r->current);
         zr_mf_free(r->types_now);
         zr_mf_free(r->types_prev);
+        zr_crashed_types_drop(r, 1);
         zr_store_settle(r, 1);
         zr_store_before_drop(r);
         zr_resets_drop(r);

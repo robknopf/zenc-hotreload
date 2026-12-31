@@ -535,6 +535,33 @@ static unsigned long long reload_lambda_text(const char *text, const char *name,
     return h;
 }
 
+// --reload: the C types of what a lambda captures (a pointer, by reference), as the elements of a
+// C array that ends with a 0: its entry's in the manifest's _zc_manifest_captures. NULL if it
+// captures nothing.
+static char *reload_captures(const ASTNode *node)
+{
+    size_t size = 2;
+    size_t used = 0;
+    char *out = NULL;
+    for (int i = 0; i < node->lambda.capture_count; i++)
+    {
+        // (as emit_lambda_ctx_field has them)
+        Type *type = node->lambda.captured_types_info[i];
+        int by_ref = node->lambda.capture_modes && node->lambda.capture_modes[i] == 1;
+        char *name = type ? type_to_c_string(by_ref ? type_new_ptr(type) : type, 0)
+                          : xstrdup(by_ref ? "int*" : "int");
+        size += strlen(name) + 4;
+        out = xrealloc(out, size);
+        str_appendf(out, size, &used, "\"%s\", ", name);
+        zfree(name);
+    }
+    if (out)
+    {
+        str_appendf(out, size, &used, "0");
+    }
+    return out;
+}
+
 void emit_lambda_defs(ParserContext *ctx)
 {
     LambdaRef *cur = ctx->global_lambdas;
@@ -703,6 +730,8 @@ void emit_lambda_defs(ParserContext *ctx)
                 struct ReloadLambda *l = reload_lambda(ctx, node, 1);
                 zfree(l->sig);
                 l->hash = reload_lambda_text(text, l->c_name, &l->sig);
+                zfree(l->captures);
+                l->captures = reload_captures(node);
                 emitter_write(em, text, strlen(text));
                 zfree(text);
             }

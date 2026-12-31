@@ -1,0 +1,11 @@
+--- step 1
+version 1: 151 171 151 161
+--- step 2
+reload: changes in version 2:
+reload:   Hit: size 4 -> 16 bytes, alignment 4 -> 8, gold added at byte 0, hp moved from byte 0 to 8
+reload:   Spark: force added in reserved room (0 of 8 bytes left)
+reload:   Spark: no reserved room left: adding another field moves every Spark
+reload:   State: size 120 -> 136 bytes, hit resized from 4 to 16 bytes, hit moved from byte 4 to 8, 5 fields shifted down 16 bytes (spark to burn)
+reload: moved the state (State) to the new layout: hit.gold added, spark.force added
+Hit changed: yes
+version 2: 251 271 251 261

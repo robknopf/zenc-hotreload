@@ -1,0 +1,21 @@
+--- step 1
+version 1: none
+--- step 2
+reload: changes in version 2:
+reload:   Foe: size 4 -> 16 bytes, alignment 4 -> 8, gold added at byte 0, hp moved from byte 0 to 8
+Foe changed: yes
+version 2: caught 240 plain 207
+(crashed)
+version 1: caught 240 plain 207
+--- step 3
+reload: old code still runs for: a lambda in make, to kept.caught (it captured a Foe, which changed)
+Foe changed: no
+version 3: caught 240 plain 307
+--- step 4
+Foe changed: no
+version 4: caught 240 plain 407
+(crashed)
+version 3: caught 240 plain 307
+--- step 5
+Foe changed: no
+version 5: caught 240 plain 507

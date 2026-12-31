@@ -913,6 +913,41 @@ static void emit_reload_rooms(ParserContext *ctx, ASTNode *const *types, int cou
     }
 }
 
+// --reload: the types of what each lambda captures, beside the manifest as its lambdas are:
+// through `const ZcMfCaptures *_zc_manifest_captures(void)`, which only a module with a lambda
+// that captures something has. `types` ends with a 0, and the table with an empty entry.
+static void emit_reload_captures(ParserContext *ctx)
+{
+    int count = 0;
+    for (int i = 0; i < ctx->cg.reload_lambda_count; i++)
+    {
+        if (ctx->cg.reload_lambdas[i].captures)
+        {
+            EMIT(ctx, "static const char *const _zc_mf_c%d[] = {%s};\n", count++,
+                 ctx->cg.reload_lambdas[i].captures);
+        }
+    }
+    if (!count)
+    {
+        return;
+    }
+    EMIT(ctx, "#ifndef ZC_MANIFEST_CAPTURES\n#define ZC_MANIFEST_CAPTURES\n"
+              "typedef struct { const char *c_name; const char *const *types; } "
+              "ZcMfCaptures;\n#endif\n"
+              "static const ZcMfCaptures _zc_mf_captures[] = {\n");
+    count = 0;
+    for (int i = 0; i < ctx->cg.reload_lambda_count; i++)
+    {
+        if (ctx->cg.reload_lambdas[i].captures)
+        {
+            EMIT(ctx, "    {\"%s\", _zc_mf_c%d},\n", ctx->cg.reload_lambdas[i].c_name, count++);
+        }
+    }
+    EMIT(ctx, "    {0}\n};\n"
+              "const ZcMfCaptures *_zc_manifest_captures(void)\n{\n"
+              "    return _zc_mf_captures;\n}\n");
+}
+
 // --reload: a description of every struct and enum the module defines, and of the globals
 // whose storage the host keeps, for a reload host to tell what a new version changed.
 // Sizes, alignment and offsets are left to the C compiler (sizeof, __alignof__, offsetof),
@@ -1420,6 +1455,7 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
     }
     EMIT(ctx, "    {0}\n};\n");
     EMIT(ctx, "const ZcMfLambda *_zc_manifest_lambdas(void)\n{\n    return _zc_mf_lambdas;\n}\n");
+    emit_reload_captures(ctx);
 }
 
 // The program imports std/reload.zc (its path ends in std/reload.zc, with '/' or, on

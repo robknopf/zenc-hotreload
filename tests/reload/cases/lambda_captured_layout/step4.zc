@@ -1,0 +1,70 @@
+// Closures that captured by value a struct whose layout changes (Foe: a field is inserted before
+// hp in version 2, and another in version 4), at any depth: the struct, one that holds it, an
+// array, an enum's payload, a Vec of it, a struct with a pointer to it, and beside other
+// captures. A closure's captures stay as they were made, so it stays on the code it was made
+// with, whichever version made it (`old`: version 1; `mid`: version 2, which version 3 leaves
+// alone). One that captured nothing that changed (pt), or a pointer to the host's block, which is
+// moved in place (whole), runs the new code.
+import "std/io.zc"
+import "std/mem.zc"
+import "std/vec.zc"
+struct Foe { gold: i64; tag: i64; hp: int; }
+struct Pt { x: int; y: int; }
+struct Room { door: int; foe: Foe; }
+struct Ref { id: int; foe: Foe*; }
+enum Seen { None, One(Foe) }
+struct State {
+    step: int; foe: Foe*; own: Foe;
+    whole: fn() -> int; pt: fn() -> int; old: [fn() -> int; 8]; mid: fn() -> int;
+}
+fn foe(hp: int) -> Foe { return Foe{hp: hp}; }
+fn make(state: State*) {
+    let a = foe(10);
+    state.old[0] = fn() -> int { return a.hp + 4000; };
+    let room = Room{door: 1, foe: foe(20)};
+    state.old[1] = fn() -> int { return room.foe.hp + 4000; };
+    let two: [Foe; 2] = [foe(1), foe(30)];
+    state.old[2] = fn() -> int { return two[1].hp + 4000; };
+    let seen = Seen::One(foe(40));
+    state.old[3] = fn() -> int {
+        match seen {
+            Seen::One(f) => { return f.hp + 4000; },
+            Seen::None => { return 0; }
+        }
+        return 0;
+    };
+    let many = Vec<Foe>::new();
+    many.push(foe(1));
+    many.push(foe(50));
+    state.old[4] = fn() -> int { return many.data[1].hp + 4000; };
+    let r = Ref{id: 1, foe: state.foe};
+    state.old[5] = fn() -> int { return r.foe.hp + 4000; };
+    let k = 5;
+    let p = Pt{x: 1, y: 2};
+    let b = foe(60);
+    state.old[6] = fn() -> int { return b.hp + k - 5 + p.x - 1 + 4000; };
+    let direct = state.foe;
+    state.old[7] = fn() -> int { return direct.hp + 4000; };
+    state.pt = fn() -> int { return p.y * 100 + 4000; };
+    state.whole = fn() -> int { return state.own.hp + 4000; };
+}
+fn make_mid(state: State*) {
+    let m = foe(80);
+    state.mid = fn() -> int { return m.hp + 4000; };
+}
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    state.step = state.step + 1;
+    if state.step == 1 {
+        state.foe = alloc<Foe>();
+        state.foe.hp = 70;
+        state.own.hp = 90;
+        make(state);
+    }
+    if state.step == 2 { make_mid(state); }
+    println("version 4");
+    print("made by version 1:");
+    for i in 0..8 { let v = state.old[i](); print(f" {v}"); }
+    println(f", pt {state.pt()}, whole {state.whole()}");
+    if state.step > 1 { println(f"made by version 2: {state.mid()}"); }
+}

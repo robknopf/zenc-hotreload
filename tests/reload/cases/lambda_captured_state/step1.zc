@@ -1,0 +1,31 @@
+// Closures that hold pointers. One captured both a Foe, whose layout changes, and a pointer to the
+// host's block, whose layout changes too: neither version's code reads both right, and the
+// reload says so, so version 2 makes it again. One captured a struct with a pointer to a Foe on
+// the heap: that still points to the Foe as it was, which its old code reads.
+import "std/io.zc"
+import "std/mem.zc"
+struct Foe { hp: int; }
+struct Ref { id: int; foe: Foe*; }
+struct State { made_by: int; own: int; foe: Foe*; both: fn() -> int; far: fn() -> int; }
+fn make_both(state: State*) {
+    let foe = Foe{hp: 40};
+    state.both = fn() -> int { return foe.hp + state.own + 100; };
+}
+fn make_far(state: State*) {
+    let r = Ref{id: 1, foe: state.foe};
+    state.far = fn() -> int { return r.foe.hp + 100; };
+}
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.made_by == 0 {
+        state.own = 5;
+        state.foe = alloc<Foe>();
+        state.foe.hp = 70;
+        make_far(state);
+    }
+    if state.made_by != 1 {
+        state.made_by = 1;
+        make_both(state);
+    }
+    println(f"version 1: {state.both()} {state.far()}");
+}

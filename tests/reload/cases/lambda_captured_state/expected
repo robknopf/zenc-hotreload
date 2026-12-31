@@ -1,0 +1,11 @@
+--- step 1
+version 1: 145 170
+--- step 2
+reload: changes in version 2:
+reload:   Foe: size 4 -> 16 bytes, alignment 4 -> 8, gold added at byte 0, hp moved from byte 0 to 8
+reload:   State: size 64 -> 72 bytes, pad added at byte 0, 5 fields shifted down 8 bytes (made_by to far)
+reload: moved the state (State) to the new layout: pad added
+reload: moved the heap: 1 block to the new layout, 1 pointer to it, keeping 4 bytes of old blocks (4 bytes in all): state.foe->gold added
+reload: old code still runs for: a lambda in make_far, to state.far (it captured a pointer to a Foe, which changed), a lambda in make_both, to state.both (it captured a Foe, which changed; it also captured a pointer to the state, a State, which its old code reads wrong now: make the closure again)
+Foe changed: yes
+version 2: 245 170

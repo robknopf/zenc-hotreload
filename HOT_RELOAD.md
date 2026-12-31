@@ -527,6 +527,23 @@ function of the same name. So:
   changed, or that can't be told apart, keeps its old body, and the reload names it: `a
   lambda in setup, to state.cb (the lambda going there takes or captures something else
   now)` [`lambda_follows`].
+  - **What a closure captured isn't moved**: it stays as the version that made the closure laid
+    it out. When a type it captured by value changes its layout, on its own or in a struct, an
+    array, an enum's payload or a `Vec`, the closure keeps its old body, which reads it right: `a
+    lambda in setup, to state.cb (it captured a Foe, which changed)`
+    [`lambda_captured_layout`]. So does one that captured a pointer to such a type, or a struct
+    with one in it: the pointer still points to the old block. A pointer to the host's block is
+    fine (the block is moved in place), and so is a struct that only got fields in its reserved
+    room [`reserved_room_added`]. One a crashed version made is compared with that version
+    [`crash_lambda_layout`].
+  - One that captured both such a value and a pointer to the host's block, whose type changed
+    too, has no code that reads both right: the reload says `make the closure again`
+    [`lambda_captured_state`]. Do it when the module's version changes, or keep what closures
+    need in the state and capture only the pointer to that.
+  - **A closure whose captures are the same runs the new body also when a type it takes or
+    returns changed**: who calls it is the new code, with new values [`lambda_param_layout`].
+    (An old function that still runs and calls it passes old ones, which the new body reads
+    wrong.) A function pointer kept from before doesn't: see above.
 - **A string literal** kept from an old version (or any constant) still reads the same: the
   module's literals are in a pool the Reloader keeps, one copy of each
   [`string_literal_kept`], [`string_literal_old_deleted`].
@@ -789,7 +806,8 @@ pending on` lets a breakpoint wait for the module. lldb reads the same interface
   out: they are `sizeof`, `__alignof__` and `offsetof` expressions)
   [`manifest_describes_types`], every global with its type, address and initial value,
   every function with its address and C signature, and every lambda (`_zc_manifest_lambdas`:
-  where it is, what it takes and captures, a hash of its C). A module with structs with
+  where it is, what it takes and captures, a hash of its C; and `_zc_manifest_captures`, the
+  types of what it captured). A module with structs with
   reserved room also has `_zc_manifest_rooms`: where each room is and how much of it is used.
 - **Loading.** Each version is compiled by libtcc to an object file (`-gdwarf`), which the
   `Reloader` reads, removes and loads itself, as a linker would: its sections into memory
