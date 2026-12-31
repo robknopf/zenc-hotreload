@@ -6467,6 +6467,21 @@ raw {
         zr_resets_drop(r);
     }
 
+    // The field of `t` that C calls `name`: a field named like a C keyword (`register`) has a
+    // suffix there, and its own name in the manifest.
+    static const ZcMfField *zr_field_c_named(const ZcMfType *t, const char *name)
+    {
+        const ZcMfField *f = zr_field_named(t, name);
+        size_t n = strlen(name);
+        if (f || n <= 4 || strcmp(name + n - 4, "__zc")) return f;
+        for (unsigned i = 0; i < t->nfields; i++)
+        {
+            const char *its = zr_s(t->fields[i].name);
+            if (strlen(its) == n - 4 && !memcmp(its, name, n - 4)) return &t->fields[i];
+        }
+        return NULL;
+    }
+
     // Two versions' C text of an initial value are the same, but for fields renamed between
     // them (zr_field_twin): "(struct Player){.mana = 5}" and "(struct Player){.health = 5}".
     static int zr_same_init(const ZcManifest *om, const ZcManifest *nm, const char *was, const char *is)
@@ -6518,10 +6533,10 @@ raw {
                     const ZcMfType *o = depth && depth <= 64 ? ot[depth - 1] : NULL;
                     const ZcMfType *n = depth && depth <= 64 ? nt[depth - 1] : NULL;
                     snprintf(name, sizeof name, "%.*s", (int)la - 1, a + 1);
-                    const ZcMfField *f = o && n ? zr_field_named(o, name) : NULL;
+                    const ZcMfField *f = o && n ? zr_field_c_named(o, name) : NULL;
+                    snprintf(name, sizeof name, "%.*s", (int)lb - 1, b + 1);
                     const ZcMfField *g = f ? zr_field_twin(o, f, n, NULL, NULL) : NULL;
-                    if (!g || strlen(zr_s(g->name)) != lb - 1 || memcmp(zr_s(g->name), b + 1, lb - 1))
-                        return 0;
+                    if (!g || g != zr_field_c_named(n, name)) return 0;
                     a += la - 1, b += lb - 1;
                 }
             }

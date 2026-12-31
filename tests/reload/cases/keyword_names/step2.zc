@@ -1,0 +1,39 @@
+// Names that are C keywords (in C they get a suffix): a struct's field, in a struct, an array,
+// a Vec, an enum's payload and a closure, a global, a function, a parameter, a static local. A
+// reload finds each under its name in the source, and moves it like any other.
+import "std/io.zc"
+import "std/mem.zc"
+import "std/vec.zc"
+struct Cpu { switch: int; register: int; auto: i64; }
+struct Holder { signed: Cpu; short: [Cpu; 2]; }
+enum Event { None, Load(Cpu) }
+struct State { started: bool; default: Holder; double: Cpu*; many: Vec<Cpu>; event: Event; f: fn*(int) -> int; }
+let long: int = 5;
+let float: Cpu = Cpu{register: 7, auto: 70};
+fn typedef(unsigned: int) -> int {
+    static let switch: int = 0;
+    switch = switch + 1;
+    return unsigned * 10 + switch;
+}
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if !state.started {
+        state.started = true;
+        state.default.signed = Cpu{register: 1, auto: 10};
+        state.default.short[1] = Cpu{register: 2, auto: 20};
+        state.double = alloc<Cpu>();
+        *state.double = Cpu{register: 3, auto: 30};
+        state.many = Vec<Cpu>::new();
+        state.many.push(Cpu{register: 4, auto: 40});
+        state.event = Event::Load(Cpu{register: 6, auto: 60});
+        state.f = typedef;
+    }
+    long = long + 1;
+    float.register = float.register + 1;
+    println(f"globals {long} {float.register} {float.auto}, function {state.f(1)}");
+    println(f"state {state.default.signed.register} {state.default.short[1].register} {state.double.register} (new: {state.double.switch}) {state.many.data[0].register}");
+    match state.event {
+        Event::Load(c) => { println(f"event {c.register} {c.auto}"); },
+        Event::None => { println("no event"); }
+    }
+}

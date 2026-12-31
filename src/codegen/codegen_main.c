@@ -944,7 +944,7 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
     {
         ASTNode *t = list[i];
         int kind = manifest_kind(t);
-        const char *c_name = struct_c_type(t);
+        const char *type_name = struct_c_type(t);
         if (t->cfg_condition)
         {
             EMIT(ctx, "#if %s\n", t->cfg_condition);
@@ -976,8 +976,10 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
                 }
                 else
                 {
-                    EMIT(ctx, ", offsetof(%s, %s), sizeof(((%s *)0)->%s), 0},\n", c_name,
-                         f->field.name, c_name, f->field.name);
+                    // (the manifest names the field as the source does; C may not have that name)
+                    const char *field = c_name(ctx, f->field.name);
+                    EMIT(ctx, ", offsetof(%s, %s), sizeof(((%s *)0)->%s), 0},\n", type_name,
+                         field, type_name, field);
                 }
             }
             if (any)
@@ -990,10 +992,10 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
         {
             EMIT(ctx, "static const ZcMfField _zc_mf_f%d[] = {\n", i);
             EMIT(ctx, "    {\"tag\", \"%s_Tag\", offsetof(%s, tag), sizeof(((%s *)0)->tag), 0},\n",
-                 c_name, c_name, c_name);
+                 type_name, type_name, type_name);
             EMIT(ctx,
                  "    {\"data\", \"union\", offsetof(%s, data), sizeof(((%s *)0)->data), 0},\n",
-                 c_name, c_name);
+                 type_name, type_name);
             EMIT(ctx, "};\n");
             has_fields[i] = 1;
         }
@@ -1027,13 +1029,13 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
         int kind = manifest_kind(t);
         int has_variants = kind == ZC_MF_ENUM || kind == ZC_MF_SUM_ENUM;
         const char *name = t->kind == NODE_STRUCT ? t->strct.name : t->enm.name;
-        const char *c_name = struct_c_type(t);
+        const char *type_name = struct_c_type(t);
         if (t->cfg_condition)
         {
             EMIT(ctx, "#if %s\n", t->cfg_condition);
         }
         EMIT(ctx, "    {");
-        emit_manifest_string(ctx, c_name);
+        emit_manifest_string(ctx, type_name);
         EMIT(ctx, ", ");
         Instantiation *inst = find_instantiation(ctx, name);
         if (inst && inst->template_name && inst->count > 0)
@@ -1062,7 +1064,7 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
         {
             emit_manifest_string(ctx, name);
         }
-        EMIT(ctx, ", %d, sizeof(%s), __alignof__(%s), ", kind, c_name, c_name);
+        EMIT(ctx, ", %d, sizeof(%s), __alignof__(%s), ", kind, type_name, type_name);
         if (has_fields[i])
         {
             EMIT(ctx, "sizeof(_zc_mf_f%d) / sizeof(_zc_mf_f%d[0]), _zc_mf_f%d, ", i, i, i);
@@ -1117,7 +1119,8 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
         emit_source_mapping_duplicate(ctx, g); // an error in the value names the global
         EMIT(ctx, "static const ");
         char init_name[512];
-        snprintf(init_name, sizeof(init_name), "_zc_mf_init_%s", variable_c_name(g));
+        snprintf(init_name, sizeof(init_name), "_zc_mf_init_%s",
+                 c_name(ctx, variable_c_name(g)));
         emit_var_decl_type(ctx, type, init_name);
         EMIT(ctx, " = ");
         emit_initializer(ctx, g->var_decl.init_expr);
@@ -1164,7 +1167,7 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
         {
             EMIT(ctx, "#if %s\n", g->cfg_condition);
         }
-        const char *g_name = variable_c_name(g); // the symbol the host looks up
+        const char *g_name = c_name(ctx, variable_c_name(g)); // the symbol the host looks up
         EMIT(ctx, "    {");
         emit_manifest_string(ctx, g_name);
         EMIT(ctx, ", ");

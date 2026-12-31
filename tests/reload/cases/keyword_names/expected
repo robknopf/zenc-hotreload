@@ -1,0 +1,41 @@
+--- step 1
+Cpu: size 16 align 8
+  register: int32_t at 0
+  auto: int64_t at 8
+globals 6 8 70, function 11
+state 1 2 3 4
+event 6 60
+--- step 2
+Cpu: size 16 align 8
+  switch: int32_t at 0
+  register: int32_t at 4
+  auto: int64_t at 8
+reload: changes in version 2:
+reload:   Cpu: switch added at byte 0, register moved from byte 0 to 4
+reload:   also changed: Event (holds Cpu), Holder (holds Cpu), Option<Cpu> (holds Cpu), State (holds Holder), Vec<Cpu> (holds Cpu)
+reload:   globals: float__zc's type Cpu changed
+reload: moved the globals: float__zc.switch added
+reload: moved the state (State) to the new layout: default.signed.switch added, default.short[].switch added, event(Load).switch added
+reload: moved the heap: 2 blocks to the new layout, 2 pointers to them, keeping 144 bytes of old blocks (144 bytes in all): state.double->switch added
+reload: function pointers in the state: state.f now calls the new typedef__zc
+Cpu changed: yes
+globals 7 9 70, function 12
+state 1 2 3 (new: 0) 4
+event 6 60
+--- step 3
+Cpu: size 16 align 8
+  switch: int32_t at 0
+  register: int32_t at 4
+  restrict: int64_t at 8
+reload: changes in version 3:
+reload:   Cpu: auto renamed to restrict
+reload:   also changed: Event (holds Cpu), Holder (holds Cpu), Option<Cpu> (holds Cpu), State (holds Holder), Vec<Cpu> (holds Cpu)
+reload:   globals: float__zc's type Cpu changed
+reload: moved the globals: float__zc.auto renamed to restrict
+reload: moved the state (State) to the new layout: default.signed.auto renamed to restrict, default.short[].auto renamed to restrict, event(Load).auto renamed to restrict
+reload: moved the heap: 2 blocks to the new layout, 2 pointers to them, keeping 144 bytes of old blocks (288 bytes in all): state.double->auto renamed to restrict
+reload: function pointers in the state: state.f now calls the new typedef__zc
+Cpu changed: yes
+globals 8 10 70, function 13
+state 1 2 3 (new: 0) 4
+event 6 60
