@@ -4,12 +4,14 @@
     python3 tests/reload/soak.py [--zc ./zc] [--iterations 300] [--seed N] [--cc cc]
 
 A module of eight functions (f0..f7, each returning its value plus helper()'s), a lambda kept
-as a closure, a global counter, a tally in the host's block and a literal kept from the first
-version. The first run stores a pointer to each function in the host's block. Each iteration makes one random edit
+as a closure, a global counter, a global struct whose layout changes (bag), a tally in the
+host's block and a literal kept from the first version. The first run stores a pointer to each function in the host's block. Each iteration makes one random edit
 (a function's value, helper's, the lambda's; a function's signature changed or back; a
 function removed or back; a second lambda like the kept one added or removed; the tally's
-field renamed; now and then a syntax error; a new generation, whose first run stores the
-pointers and the closure again), reloads (soak_host.zc), runs the module, and checks what it prints against
+field renamed; bag's fields around its count; now and then a syntax error; a new generation, whose first run stores the
+pointers and the closure again), sometimes in a version that changes bag's layout and
+crashes at the end of its run (half the time followed by the same one without the crash),
+reloads (soak_host.zc), runs the module, and checks what it prints against
 what the model says it must:
 
   - a stored pointer follows its function while it keeps its signature; once it changes or
@@ -18,12 +20,16 @@ what the model says it must:
   - the closure runs the newest lambda going to the same place (std/reload.zc's
     zr_lambda_match), however its body changed and whatever lambdas are added beside it;
   - the counter counts every run, across every reload, and so does the tally, whatever its
-    field is called now; the literal reads the same.
+    field is called now, and so does bag's count, whatever is around it; the literal reads the
+    same;
+  - after a crash the version before runs, everything following it again, and the next reload
+    starts from it: what the crashed run counted stays only where the reload that brought it
+    changed no layout (the counter, always).
 
 And that memory stays bounded: from the 40th iteration on, resident memory grows by at most
 --max-growth-mb. Exits 1 on the first mismatch, with the seed to repeat it.
 """
-import argparse, os, random, shutil, subprocess, sys, tempfile
+import argparse, copy, os, random, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -41,7 +47,10 @@ class Model:
         self.ptr = [("follow", None)] * NF  # each stored pointer: following, or ("pinned", value)
         self.cb = ("follow", None)
         self.tally = 0               # the state's tally is its field tally<this>
-        self.runs = 0
+        self.pads = []               # bag's other fields: (name, type, whether before its count)
+        self.npads = 0               # how many were ever added: no name is used twice
+        self.crash = False           # it crashes at the end of its run
+        self.counter = self.tallied = self.bagged = 0  # what the module has counted
         self.gen = 1                 # when the module's generation changes, it stores them again
         self.stored_gen = 0          # the generation the state has
 
@@ -52,6 +61,10 @@ class Model:
                "p6: void*; p7: void*; cb: fn(int) -> int; msg: string; set: bool; gen: int; "
                f"tally{self.tally}: i64; }}",
                "let counter: int = 0;",
+               "struct Bag { " + "".join(f"{n}: {t}; " for n, t, first in self.pads if first) + "count: int; "
+               + "".join(f"{n}: {t}; " for n, t, first in self.pads if not first) + "}",
+               "let bag: Bag;",
+               "fn crash(at: int) { let p = (int*)(usize)at; *p = 1; }",
                f"fn helper() -> int {{ return {self.helper}; }}"]
         for i in range(NF):
             if not self.present[i]:
@@ -79,6 +92,9 @@ class Model:
         out.append("    }")
         out.append("    counter = counter + 1;")
         out.append(f"    state.tally{self.tally} = state.tally{self.tally} + 1;")
+        out.append("    bag.count = bag.count + 1;")
+        for name, _, _ in self.pads:  # not zero, so that one read as the count shows
+            out.append(f"    bag.{name} = 77;")
         for i in range(NF):
             out.append(f"    let fp{i} = (fn*() -> int)state.p{i};")
             out.append(f"    let v{i} = fp{i}();")
@@ -87,7 +103,10 @@ class Model:
         out.append('    println(f"cb {c}");')
         out.append('    println(f"counter {counter}");')
         out.append(f'    println(f"tally {{state.tally{self.tally}}}");')
+        out.append('    println(f"bag {bag.count}");')
         out.append('    println(f"msg {state.msg}");')
+        if self.crash:
+            out.append("    crash(0);")
         out.append("}" if not broken else "")  # a missing brace: the build fails
         return "\n".join(out) + "\n"
 
@@ -99,14 +118,19 @@ class Model:
             lines.append(f"p{i} {v}")
         kind, frozen = self.cb
         lines.append(f"cb {1 + (self.k if kind == 'follow' else frozen)}")
-        lines.append(f"counter {self.runs}")
-        lines.append(f"tally {self.runs}")
+        lines.append(f"counter {self.counter}")
+        lines.append(f"tally {self.tallied}")
+        lines.append(f"bag {self.bagged}")
         lines.append("msg soak literal")
         return lines
 
 
 def run_effects(m):
-    """A run of a version whose generation the state hasn't seen: it stores them again."""
+    """A run counts; one of a version whose generation the state hasn't seen stores the
+    pointers again."""
+    m.counter += 1
+    m.tallied += 1
+    m.bagged += 1
     if m.stored_gen != m.gen:
         for i in range(NF):
             if m.present[i] and m.sig[i] == 0:
@@ -128,14 +152,41 @@ def reload_effects(was, now):
     # closure follows it, whatever its body and the lambdas beside it (zc keys a lambda by
     # where it goes: `setup#=state.cb`).
     now.cb = was.cb
-    now.runs = was.runs
+    now.counter, now.tallied, now.bagged = was.counter, was.tallied, was.bagged
     now.stored_gen = was.stored_gen
+
+
+def crash_effects(was, crashed):
+    """The model after `crashed`, loaded in place of `was`, ran and crashed: `was` runs again,
+    with what the crashed run counted in what it shared with it."""
+    was.counter = crashed.counter
+    if crashed.tally == was.tally:
+        was.tallied = crashed.tallied
+    if crashed.pads == was.pads:
+        was.bagged = crashed.bagged
+
+
+def change_bag(n, rnd):
+    """Another layout of bag: a field gone or one added, before or after its count."""
+    if n.pads and rnd.random() < 0.4:
+        n.pads.pop(rnd.randrange(len(n.pads)))
+    else:
+        n.pads.append((f"pad{n.npads}", rnd.choice(["i64", "int", "f32", "u8"]), rnd.random() < 0.7))
+        n.npads += 1
 
 
 def edit(m, rnd):
     """One random edit of a copy of `m`. Returns (model, broken)."""
-    import copy
     n = copy.deepcopy(m)
+    r = rnd.random()
+    if r < 0.12:  # a layout change, most often with another edit, that crashes or doesn't
+        if rnd.random() < 0.7:
+            n, broken = edit(m, rnd)
+            if broken:
+                return n, True
+        change_bag(n, rnd)
+        n.crash = n.gen == m.gen and rnd.random() < 0.7
+        return n, False
     r = rnd.random()
     i = rnd.randrange(NF)
     if r < 0.30:
@@ -219,11 +270,14 @@ def main():
 
     m = Model()
     rss = []
-    counts = {"loaded": 0, "failed": 0}
+    counts = {"loaded": 0, "failed": 0, "crashed": 0}
+    fixed = None  # the version that just crashed, without its crash: sometimes the next one
     it = 0
     for it in range(a.iterations + 1):
         if it == 0:
             n, broken = m, False
+        elif fixed and rnd.random() < 0.5:
+            n, broken = fixed, False
         else:
             n, broken = edit(m, rnd)
         with open(mod, "w") as f:
@@ -241,25 +295,32 @@ def main():
             counts["loaded"] += 1
             if it > 0:
                 reload_effects(m, n)
-            m = n
+            before, m = m, n
         _, mem = ask("mem", lambda l: l.startswith("rss"))
         rss.append(int(mem.split()[1]))
-        m.runs += 1
-        run_effects(m)
-        out, end = ask("run", lambda l: l in ("ran", "crashed"))
-        if end != "ran":
-            fail(f"the module crashed ({end}); it printed: {out}")
-        want = m.expected()
-        if out != want:
-            diff = [f"    {w!r} expected, got {g!r}" for w, g in zip(want, out) if w != g]
-            fail("the module printed something else:\n" + "\n".join(diff or [f"    {out}"]))
+        fixed = None
+        while True:  # a run, and after a crash (as meant) one of the version before
+            run_effects(m)
+            out, end = ask("run", lambda l: l in ("ran", "crashed"))
+            if end != ("crashed" if m.crash else "ran"):
+                fail(f"a run ended with {end}; it printed: {out}")
+            want = m.expected()
+            if out != want:
+                diff = [f"    {w!r} expected, got {g!r}" for w, g in zip(want, out) if w != g]
+                fail("the module printed something else:\n" + "\n".join(diff or [f"    {out}"]))
+            if not m.crash:
+                break
+            counts["crashed"] += 1
+            crash_effects(before, m)
+            fixed, m = copy.deepcopy(m), before
+            fixed.crash = False
     ask("quit", lambda l: True)
     host.wait(timeout=30)
     base = max(rss[:40]) if len(rss) > 40 else max(rss)
     growth = (max(rss[40:]) - base) / 1024 if len(rss) > 40 else 0.0
     shutil.rmtree(work, ignore_errors=True)
     print(f"soak: {a.iterations} edits (seed {seed}): {counts['loaded']} loaded, {counts['failed']} didn't "
-          f"build (as meant); pointers pinned: {sum(1 for k, _ in m.ptr if k == 'pinned')} of {NF}, "
+          f"build and {counts['crashed']} crashed (as meant); pointers pinned: {sum(1 for k, _ in m.ptr if k == 'pinned')} of {NF}, "
           f"closure {m.cb[0]}; memory {rss[0] // 1024} MB at the start, {max(rss) // 1024} MB at most, "
           f"{growth:+.1f} MB after the 40th")
     if growth > a.max_growth_mb:
