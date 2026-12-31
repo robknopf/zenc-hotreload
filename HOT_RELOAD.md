@@ -504,8 +504,13 @@ reload: version 2 crashed (SIGSEGV, a bad memory access); back to version 1. Wha
   did to the new one is gone [`crash_global_changed`], [`crash_global_heap_moved`]. The next
   reload starts from the version that runs now, after two crashes in a row too, or with the
   source put back [`crash_global_changed_twice`]. A global the crashed version added is added
-  again, with its initial value [`crash_globals_changed`], [`crash_first_global`]. The other
-  globals keep what the crashed version did to them.
+  again, with its initial value [`crash_globals_changed`], [`crash_first_global`].
+- A global the reload put back to its initial value (you edited that value, or it is marked
+  `@reset_on_reload`) has the value it had just before that reload again
+  [`crash_initial_value_edited`], [`crash_reset_on_reload`], [`crash_value_and_layout`]. The
+  edit wasn't applied, so the next version that has it applies it; with the source put back,
+  the value stays.
+- The other globals keep what the crashed version did to them.
 - The heap the reload moved goes back: the pointers it changed hold what they held, and
   the old blocks are the table's again; what the crashed version did to the new blocks
   is gone with them [`crash_heap_moved`]. A field the reload renamed has its old name and
@@ -777,8 +782,8 @@ pending on` lets a breakpoint wait for the module. lldb reads the same interface
   SIGSEGV, SIGBUS, SIGFPE and SIGILL (on an alternate stack, so a stack overflow is caught
   too) jump back to it while module code runs, and otherwise do what the handler there
   before would have. Each reload keeps what undoing it needs: the version replaced (kept
-  loaded), a copy of the host's block before the move, and where each stub it moved or
-  pinned pointed before.
+  loaded), a copy of the host's block before the move, the storage the globals had, the bytes
+  of each global it reset, and where each stub it moved or pinned pointed before.
 - **Order of a reload:** build and compile the new version; check its state can move (or
   refuse); the old version's `@before_reload`; switch; move the state; reset what is
   `@reset_on_reload` or has an edited initial value; refill vtables; move the stubs, and
