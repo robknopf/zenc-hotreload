@@ -514,6 +514,9 @@ reload: version 2 crashed (SIGSEGV, a bad memory access); back to version 1. Wha
   edit wasn't applied, so the next version that has it applies it; with the source put back,
   the value stays.
 - The other globals keep what the crashed version did to them.
+- What a `@before_reload` function did isn't undone: it is the version before's own code, run
+  before the switch. It runs again on the next reload, so one that adds to a global, or frees
+  something, does it twice: write it so that running it again does no harm.
 - The heap the reload moved goes back: the pointers it changed hold what they held, and
   the old blocks are the table's again; what the crashed version did to the new blocks
   is gone with them [`crash_heap_moved`]. A field the reload renamed has its old name and
