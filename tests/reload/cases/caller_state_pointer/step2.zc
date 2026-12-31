@@ -1,0 +1,16 @@
+// A function that takes a pointer to the host's block, whose layout changes in version 2, and
+// version 1's ask, which stays on its old code as its signature changes: the block was moved, so
+// the new function is right for ask too.
+import "std/io.zc"
+struct State { pad: i64; own: int; all: fn*(State*) -> int; }
+fn all(state: State*) -> int { return state.own + 200; }
+let held_all: fn*(State*) -> int;
+let held_ask: void*;
+fn ask(at: usize, n: int) -> int { return held_all((State*)at); }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if held_all == NULL { state.own = 5; held_all = all; held_ask = (void*)ask; }
+    let a = ((fn*(usize) -> int)held_ask)((usize)state);
+    let b = held_all(state);
+    println(f"version 2: {a} {b}");
+}

@@ -441,18 +441,33 @@ raw {
         int crashes;
         struct ZrStubs { unsigned char *page; size_t used, size; } *stubs; // far jumps
         unsigned nstubs;
+        // The versions with code that may still run, and those a stub's functions are of: each
+        // with its types, to tell which function a caller of it can call ("Two callers").
+        struct ZrEpoch { unsigned tag; ZcManifest *m; int differs; } **epochs;
+        unsigned nepochs;
         // What a function's address is (zr_stub_new): each stub, found by its name (the
         // newest of that name) and by its address.
         struct ZrStub
         {
             const char *name;   // interned
             const char *sig;    // its C signature (interned), or NULL: not in a manifest
-            unsigned char *code; // in kept memory: jmp *8(%rip), then the target
+            unsigned char *code; // in kept memory: jmp *8(%rip), then where to
+            void *target;       // the function it calls, but for callers that `bodies` are for
+            struct ZrEpoch *of; // the version that function is of, or NULL (not known)
+            const char **pass;  // the types of the module it takes or returns (C types,
+                                // interned), ending with a NULL; or NULL: none
+            struct ZrBody { void *fn; struct ZrEpoch *of; int since; } *bodies; // functions of
+            unsigned nbodies;   // older versions, for callers that pass what those took
+            unsigned char *disp; // its dispatcher (zr_dispatch), or NULL,
+            unsigned ndisp;      // which has this many versions' callers apart
+            unsigned char *trap; // code that says why no function of it can be called
+            int stops;           // new code that calls it goes there
             const char *why;    // pinned: why it stays where it is (interned)
             int pinned;         // stays on the function it holds (no longer follows its name)
             int changed_in;     // the version whose reload last moved or pinned it
             int made_in;        // the version it was made for
             void *before;       // its target before that reload (to undo it)
+            struct ZrEpoch *before_of;
             const char *before_name;
             // A lambda's (or its drop function's): which lambda, as the manifest's lambdas
             // say (ZcMfLambda): where it is, its signature, its body's hash; and before.
@@ -854,12 +869,20 @@ raw {
         size_t keep_used; // of which in use
         size_t keep_committed;
         size_t ring_next; // where the next version goes (an offset from base)
+        // Which version the code in each page is of: its tag, or 0 (not a version's code). A
+        // stub's dispatcher reads it (zr_dispatch). Never freed: old code can still run.
+        uint16_t *tags;
+        unsigned last_tag;
+        unsigned char *kept_code;         // by tag: whether kept memory has code of it
+        unsigned code_tag;                // the kept page code is being copied to: whose,
+        size_t code_next, code_end;       // and what is left of it
         struct ZlRange { size_t start, end; } *live; // versions' ranges in use
         unsigned nlive, live_cap;
         int failed; // couldn't be reserved
     } zl_space;
 
-    enum { ZL_SPACE_SIZE = 1536u << 20, ZL_KEEP_SIZE = 256u << 20, ZL_CHUNK = 64u << 10 };
+    enum { ZL_SPACE_SIZE = 1536u << 20, ZL_KEEP_SIZE = 256u << 20, ZL_CHUNK = 64u << 10,
+           ZL_PAGE = 4096, ZL_TAGS = 65536 };
 
     static int zl_space_ready(void)
     {
@@ -889,6 +912,8 @@ raw {
         zl_space.size = size;
         zl_space.keep_end = keep;
         zl_space.ring_next = keep;
+        zl_space.tags = (uint16_t *)calloc(size / ZL_PAGE, sizeof(uint16_t));
+        zl_space.kept_code = (unsigned char *)calloc(ZL_TAGS, 1);
         return 1;
     }
 
@@ -915,6 +940,33 @@ raw {
             zl_space.keep_committed = need;
         }
         zl_space.keep_used = at + size;
+        return zl_space.base + at;
+    }
+
+    // The code in [start, end) of the space is of the version tagged `tag`.
+    static void zl_tag(size_t start, size_t end, unsigned tag)
+    {
+        for (size_t p = start / ZL_PAGE; zl_space.tags && p < (end + ZL_PAGE - 1) / ZL_PAGE; p++)
+            zl_space.tags[p] = (uint16_t)tag;
+    }
+
+    // Kept memory for code of the version tagged `tag`: in pages with nothing else.
+    static void *zl_keep_code(size_t size, unsigned tag)
+    {
+        if (!tag || !zl_space.tags || !zl_space.kept_code) return zl_keep(size, 16);
+        size_t at = (zl_space.code_next + 15) & ~(size_t)15;
+        if (zl_space.code_tag != tag || at + size > zl_space.code_end)
+        {
+            size_t n = (size + ZL_PAGE - 1) & ~(size_t)(ZL_PAGE - 1);
+            unsigned char *p = (unsigned char *)zl_keep(n, ZL_PAGE);
+            if (!p) return NULL;
+            at = (size_t)(p - zl_space.base);
+            zl_space.code_tag = tag;
+            zl_space.code_end = at + n;
+            zl_tag(at, at + n, tag);
+        }
+        zl_space.code_next = at + size;
+        zl_space.kept_code[tag] = 1;
         return zl_space.base + at;
     }
 
@@ -974,6 +1026,7 @@ raw {
         {
             if (zl_space.live[i].start != start) continue;
             size_t len = zl_space.live[i].end - start;
+            zl_tag(start, start + len, 0);
     #ifdef _WIN32
             VirtualFree(mem, len, MEM_DECOMMIT); // reserved still: an access faults
     #else
@@ -1187,6 +1240,7 @@ raw {
         unsigned nrefs, refs_cap;
         zr_jit_entry jit;
         int registered;
+        unsigned tag; // its code's pages have it (zl_tag); 0: none
         void *pdata; // Windows: its function table (.pdata), given to the system to unwind it
     } ZlImage;
 
@@ -1652,9 +1706,12 @@ raw {
         }
 
         // The manifest's objects (its functions' addresses there are the functions' own).
+        // (But the copies of vtables and initial values, _zc_mf_init_...: the storage is filled
+        // from them.)
+        #define ZL_IS_MF(name) (!strncmp(name, "_zc_mf", 6) && strncmp(name, "_zc_mf_init_", 12))
         unsigned nmf = 0;
         for (unsigned s = 1; s < im->nsyms; s++)
-            if (ZL_TYPE(im->syms[s].st_info) == ZL_STT_OBJECT && im->addr[s] && !strncmp(zl_name(im, s), "_zc_mf", 6)) nmf++;
+            if (ZL_TYPE(im->syms[s].st_info) == ZL_STT_OBJECT && im->addr[s] && ZL_IS_MF(zl_name(im, s))) nmf++;
         if (nmf && !(mf = (uint64_t *)malloc(nmf * 2 * sizeof(uint64_t))))
         {
             zl_err(err, errn, "out of memory");
@@ -1662,7 +1719,7 @@ raw {
         }
         nmf = 0;
         for (unsigned s = 1; s < im->nsyms; s++)
-            if (ZL_TYPE(im->syms[s].st_info) == ZL_STT_OBJECT && im->addr[s] && !strncmp(zl_name(im, s), "_zc_mf", 6))
+            if (ZL_TYPE(im->syms[s].st_info) == ZL_STT_OBJECT && im->addr[s] && ZL_IS_MF(zl_name(im, s)))
             {
                 mf[2 * nmf] = im->addr[s];
                 mf[2 * nmf + 1] = im->addr[s] + im->syms[s].st_size;
@@ -1904,7 +1961,8 @@ raw {
         unsigned ty = ZL_TYPE(y->st_info);
         if ((ty != ZL_STT_FUNC && ty != ZL_STT_OBJECT) || !y->st_size || y->st_shndx >= im->nsh) return 0;
         ZlShdr *ys = &im->sh[y->st_shndx];
-        unsigned char *to = (unsigned char *)zl_keep((size_t)y->st_size, 16);
+        unsigned char *to = (unsigned char *)(ty == ZL_STT_FUNC ? zl_keep_code((size_t)y->st_size, im->tag)
+                                                                : zl_keep((size_t)y->st_size, 16));
         if (!to) return 0;
         if (ys->sh_type == ZL_SHT_NOBITS) memset(to, 0, (size_t)y->st_size);
         else memcpy(to, (const void *)(uintptr_t)a, (size_t)y->st_size); // as it is now
@@ -6033,7 +6091,11 @@ raw {
                 const struct ZrStub *st = &r->fs[si];
                 if (st->changed_in != r->version || !st->sig) return;
                 fputs((*n)++ ? ", " : "reload: function pointers in the state: ", log);
-                if (!st->pinned) fprintf(log, "%s now calls the new %s", path, st->name);
+                int two = 0;
+                for (unsigned b = 0; b < st->nbodies && !st->pinned; b++) two |= st->bodies[b].since == r->version;
+                if (!st->pinned)
+                    fprintf(log, "%s now calls the new %s%s", path, st->name,
+                            two ? " (from old code, the old one: a type it takes or returns changed)" : "");
                 else fprintf(log, "%s still calls the old %s (%s)", path, st->name, zr_s(st->why));
                 return;
             }
@@ -6373,17 +6435,10 @@ raw {
         return 2; // emptied: to be filled again
     }
 
-    static void *zr_stub_target(const struct ZrStub *st)
-    {
-        void *to;
-        memcpy(&to, st->code + 8, sizeof to);
-        return to;
-    }
+    static void *zr_stub_target(const struct ZrStub *st) { return st->target; }
 
-    static void zr_stub_point(struct ZrStub *st, void *to)
-    {
-        __atomic_store_n((void **)(st->code + 8), to, __ATOMIC_RELEASE);
-    }
+    // (Where its jump goes is written by zr_routes.)
+    static void zr_stub_point(struct ZrStub *st, void *to) { st->target = to; }
 
     static void zr_stub_index_name(ZrReloader *r, unsigned i)
     {
@@ -6514,6 +6569,395 @@ raw {
         return NULL;
     }
 
+    // ---- Two callers ------------------------------------------------------------------------
+    //
+    // When the layout of a type a function takes or returns changes, new code passes the new
+    // layout, and code of an old version that still runs (copied out of it, as a stub stayed on
+    // it) the old one. One function can't take both. So the stub of such a function jumps to a
+    // dispatcher, which looks at the return address: code of each version is in pages of its
+    // own (zl_space.tags), so it says which version the caller is of. Each caller gets the
+    // newest function whose types are laid out as its own version's; the host and C libraries
+    // are taken for the current version. tcc never makes a call as a jump, so in a module the
+    // return address is the caller's.
+    //
+    // A pointer to such a type is taken to lead to the caller's own layout as well: old code
+    // reads everything of that type so. When no function is right (a lambda stays on its old
+    // code as what it captured changed, and new code would pass it the new layout), the call
+    // stops the version, as a crash does (zr_no_body), with why.
+
+    // The version tagged `tag`, or NULL.
+    static struct ZrEpoch *zr_epoch(ZrReloader *r, unsigned tag)
+    {
+        for (unsigned i = r->nepochs; tag && i-- > 0;)
+            if (r->epochs[i]->tag == tag) return r->epochs[i];
+        return NULL;
+    }
+
+    static struct ZrEpoch *zr_epoch_now(ZrReloader *r)
+    {
+    #ifdef ZR_LOADER
+        if (r->current.im) return zr_epoch(r, r->current.im->tag);
+    #endif
+        return NULL;
+    }
+
+    #ifdef ZR_LOADER
+    // The version just loaded, `v`: its code's pages tagged, its types noted. Without memory for
+    // it, its callers are taken for the current version's, as with no dispatchers.
+    static void zr_epoch_add(ZrReloader *r, ZrVersion *v)
+    {
+        if (!v->im || !v->im->mem || !zl_space.tags || !zl_space.kept_code || zl_space.last_tag + 1 >= ZL_TAGS) return;
+        struct ZrEpoch **grown = (struct ZrEpoch **)realloc(r->epochs, (r->nepochs + 1) * sizeof(*grown));
+        if (!grown) return;
+        r->epochs = grown;
+        struct ZrEpoch *e = (struct ZrEpoch *)calloc(1, sizeof(*e));
+        ZcManifest *m = e ? zr_mf_of(v) : NULL;
+        if (!m)
+        {
+            free(e);
+            return;
+        }
+        e->m = m;
+        e->tag = v->im->tag = ++zl_space.last_tag;
+        size_t at = (size_t)(v->im->mem - zl_space.base);
+        zl_tag(at, at + v->im->mem_size, e->tag);
+        r->epochs[r->nepochs++] = e;
+    }
+
+    // Code of `e` may still run: 1, in kept memory; 2, only in the version itself, which is
+    // still loaded; or 0.
+    static int zr_epoch_runs(ZrReloader *r, const struct ZrEpoch *e)
+    {
+        if (zl_space.kept_code[e->tag]) return 1;
+        if (r->current.im && r->current.im->tag == e->tag) return 2;
+        for (int i = 0; i < r->old_count; i++)
+            if (r->old[i].im && r->old[i].im->tag == e->tag) return 2;
+        return 0;
+    }
+    #endif
+
+    // Forgets the versions that nothing needs, or `all`.
+    static void zr_epochs_drop(ZrReloader *r, int all)
+    {
+        unsigned kept = 0;
+        for (unsigned i = 0; i < r->nepochs; i++)
+        {
+            struct ZrEpoch *e = r->epochs[i];
+            int used = 0;
+    #ifdef ZR_LOADER
+            used = !all && zr_epoch_runs(r, e);
+    #endif
+            for (unsigned k = 0; k < r->nfs && !used && !all; k++)
+            {
+                used = r->fs[k].of == e || r->fs[k].before_of == e;
+                for (unsigned b = 0; b < r->fs[k].nbodies && !used; b++) used = r->fs[k].bodies[b].of == e;
+            }
+            if (used) r->epochs[kept++] = e;
+            else
+            {
+                zr_mf_free(e->m);
+                free(e);
+            }
+        }
+        r->nepochs = kept;
+        if (!all) return;
+        free(r->epochs);
+        r->epochs = NULL;
+    }
+
+    // What a function of version `a` takes and returns (`pass`) isn't laid out so in `b`: 1, a
+    // value; 2, only what a pointer leads to; or 0. `state`: the type of the host's block, or
+    // NULL: a pointer to it leads to the current layout whoever passes it, as the block is moved
+    // in place, so it's right for the newer function.
+    static int zr_pass_differs(const char *const *pass, const struct ZrEpoch *a, const struct ZrEpoch *b,
+                               const char *state)
+    {
+        if (!pass || !a || !b || a == b) return 0;
+        const ZcManifest *old = a->tag < b->tag ? a->m : b->m, *now = a->tag < b->tag ? b->m : a->m;
+        int far = 0;
+        char base[256];
+        for (; *pass; pass++)
+        {
+            zr_base_type(*pass, base, sizeof base);
+            int ptr = strchr(*pass, '*') != NULL;
+            if (ptr && (far || (state && a->tag > b->tag && !strcmp(base, state)))) continue;
+            int differs = zr_mf_changed(old, now, base, 0, NULL);
+            // A small struct passed by value goes in registers chosen by its fields' types: one
+            // that grew in place may go in others.
+            const ZcMfType *t = differs || ptr ? NULL : zr_mf_find(now, base);
+            if (t && t->size <= 16) differs = zr_mf_grew(old, now, base);
+            if (differs && !ptr) return 1;
+            if (differs) far = 2;
+        }
+        return far;
+    }
+
+    // Code of version `a` reads the types `pass` points to right as `b` lays them out: every
+    // field it knows is where it was (what was added is after them).
+    static int zr_reads_right(const char *const *pass, const struct ZrEpoch *a, const struct ZrEpoch *b)
+    {
+        char base[256], buf[256];
+        for (; *pass; pass++)
+        {
+            zr_base_type(*pass, base, sizeof base);
+            if (!zr_mf_changed(a->m, b->m, base, 0, NULL)) continue;
+            const ZcMfType *x = zr_mf_find(a->m, base), *y = zr_mf_find(b->m, base);
+            if (!x || !y || x->kind != 1 || y->kind != 1) return 0;
+            for (unsigned i = 0; i < x->nfields; i++)
+            {
+                const ZcMfField *f = &x->fields[i], *g = zr_field_find(y, zr_s(f->name));
+                if (!g || f->bits || g->bits || f->offset != g->offset || f->size != g->size ||
+                    strcmp(zr_s(f->type), zr_s(g->type)))
+                    return 0;
+                const char *held = zr_mf_held(f->type, buf, sizeof buf);
+                if (held && zr_mf_changed(a->m, b->m, held, 0, NULL)) return 0;
+            }
+        }
+        return 1;
+    }
+
+    // The function of `st` that a caller of version `e` can call, or NULL.
+    static void *zr_route(const struct ZrStub *st, const struct ZrEpoch *e, const char *state)
+    {
+        int differs = zr_pass_differs((const char *const *)st->pass, st->of, e, state);
+        if (!differs) return st->target;
+        for (unsigned i = st->nbodies; i-- > 0;)
+            if (!zr_pass_differs((const char *const *)st->pass, st->bodies[i].of, e, state)) return st->bodies[i].fn;
+        if (differs == 1) return NULL;
+        // Only pointers: what old code has one to is in the state, more often than not, and was
+        // moved, so a new function is right; an old one, if it reads the new layout right.
+        if (st->of->tag > e->tag || zr_reads_right((const char *const *)st->pass, st->of, e)) return st->target;
+        return NULL;
+    }
+
+    // Keeps the function `st` calls now for callers of its version, unless the one of version
+    // `to` that it calls from now on is right for them too.
+    static void zr_stub_keep_body(struct ZrStub *st, struct ZrEpoch *to, int since, const char *state)
+    {
+        if (!to || !zr_pass_differs((const char *const *)st->pass, to, st->of, state)) return;
+        struct ZrBody *grown = (struct ZrBody *)realloc(st->bodies, (st->nbodies + 1) * sizeof(*grown));
+        if (!grown) return;
+        st->bodies = grown;
+        st->bodies[st->nbodies++] = (struct ZrBody){st->target, st->of, since};
+    }
+
+    // The types of the module among those the function `name` takes and returns, for
+    // ZrStub.pass; `lambda`: it's one, of these types (zr_captures: after what it captures).
+    static const char **zr_stub_pass(ZrReloader *r, const char *name, const char *const *lambda)
+    {
+        const ZcManifest *m = r->types_now;
+        const ZcMfFunc *f = lambda ? NULL : zr_func_find(m, name);
+        const char *sep = strstr(name, "__");
+        char base[256], ctor[256];
+        unsigned n = f ? f->nparams + 1 : 1, k = 0;
+        while (lambda && *lambda) lambda++;
+        if (lambda) lambda++;
+        for (n = f ? n : 1; lambda && lambda[n - 1]; n++) {}
+        const char **pass = (const char **)calloc(n + 1, sizeof(*pass));
+        for (unsigned i = 0; pass && i < n; i++)
+        {
+            const char *t = lambda ? lambda[i] : !f ? NULL : i < f->nparams ? f->params[i] : f->ret;
+            if (!lambda && !f && sep && sep > name && (size_t)(sep - name) < sizeof ctor)
+            {
+                // Not in a manifest: an enum's constructor (Type__Variant).
+                snprintf(ctor, sizeof ctor, "%.*s", (int)(sep - name), name);
+                t = ctor;
+            }
+            if (!t) continue;
+            zr_base_type(t, base, sizeof base);
+            if (base[0] && zr_mf_find(m, base)) pass[k] = zr_intern(r, zr_strdup(t));
+            if (pass[k]) k++;
+        }
+        if (k) return pass;
+        free(pass);
+        return NULL;
+    }
+
+    static __thread int zr_stopped; // zr_no_body stopped the call
+
+    // Called for a stub, from a caller none of its functions is right for: ends the call as a
+    // crash in the version does.
+    static void zr_no_body(const char *why)
+    {
+        fprintf(stderr, "reload: %s\n", why);
+        fflush(stderr);
+        zr_stopped = 1;
+    #ifdef _WIN32
+        RaiseException(EXCEPTION_ILLEGAL_INSTRUCTION, EXCEPTION_NONCONTINUABLE, 0, NULL);
+    #else
+        raise(SIGILL);
+    #endif
+        abort();
+    }
+
+    // What `st` is, to a reader: a function's name, or where a lambda is.
+    static const char *zr_stub_says(const struct ZrStub *st, char *buf, size_t n)
+    {
+        const char *hash = st->lkey ? strchr(st->lkey, '#') : NULL, *where = st->lkey ? strstr(st->lkey, "#=") : NULL;
+        if (hash)
+            snprintf(buf, n, "a lambda in %.*s%s%s", (int)(hash - st->lkey), st->lkey, where ? ", to " : "",
+                     where ? where + 2 : "");
+        else
+            snprintf(buf, n, "%s", st->name);
+        return buf;
+    }
+
+    #ifdef ZR_LOADER
+    // Code that calls zr_no_body with why `st` can't be called, or NULL.
+    static void *zr_stub_trap(ZrReloader *r, struct ZrStub *st)
+    {
+        char who[200], text[640];
+        snprintf(text, sizeof text,
+                 "%s can't be called from here: it still runs its old code (%s), and a type it takes or returns "
+                 "changed too. Make it again after the reload (@after_reload)",
+                 zr_stub_says(st, who, sizeof who), st->why ? st->why : "it was made by another version");
+        const char *why = zr_intern(r, zr_strdup(text));
+        if (!st->trap)
+        {
+            unsigned char *c = (unsigned char *)zl_keep(32, 16);
+            if (!c) return NULL;
+            void *fn = (void *)zr_no_body;
+    #ifdef _WIN32
+            c[0] = 0x48, c[1] = 0xB9; // movabs $why, %rcx
+    #else
+            c[0] = 0x48, c[1] = 0xBF; // movabs $why, %rdi
+    #endif
+            c[10] = 0x48, c[11] = 0xB8; // movabs $zr_no_body, %rax
+            memcpy(c + 12, &fn, 8);
+            c[20] = 0xFF, c[21] = 0xE0; // jmp *%rax
+            st->trap = c;
+        }
+        memcpy(st->trap + 2, &why, 8);
+        return st->trap;
+    }
+
+    static void zr_slot_set(unsigned char *slot, void *to)
+    {
+        __atomic_store_n((void **)(void *)slot, to, __ATOMIC_RELEASE); // (another thread may call it)
+    }
+
+    // A dispatcher, in kept memory: callers of the `n` versions tagged `tags` to `to`, any other
+    // to `rest`. It uses %r11 only, which no call passes anything in (on Windows too), and
+    // leaves the stack alone. After its code: the space's address, size and tags, `rest`, `to`,
+    // then `tags`. The one `st` has is changed if it's for the same versions; a new one is made
+    // otherwise, as another thread may be in the old one.
+    static void *zr_dispatch(struct ZrStub *st, void *rest, const unsigned *tags, void *const *to, unsigned n)
+    {
+        size_t slots = (42 + 15 * (size_t)n + 6 + 7) & ~(size_t)7;
+        if (st->disp && st->ndisp == n && !memcmp(st->disp + slots + 8 * (4 + n), tags, n * sizeof(*tags)))
+        {
+            for (unsigned i = 0; i < n; i++) zr_slot_set(st->disp + slots + 8 * (4 + i), to[i]);
+            zr_slot_set(st->disp + slots + 24, rest);
+            return st->disp;
+        }
+        unsigned char *c = (unsigned char *)zl_keep(slots + 8 * (4 + n) + n * sizeof(*tags), 16), *p = c;
+        if (!c) return NULL;
+        int32_t d;
+    #define ZR_CODE(...) do { static const unsigned char b_[] = {__VA_ARGS__}; memcpy(p, b_, sizeof b_); p += sizeof b_; } while (0)
+    #define ZR_REL(at) do { d = (int32_t)((at) - (p + 4)); memcpy(p, &d, 4); p += 4; } while (0)
+        ZR_CODE(0x4C, 0x8B, 0x1C, 0x24);       // mov (%rsp), %r11
+        ZR_CODE(0x4C, 0x2B, 0x1D);             // sub base(%rip), %r11
+        ZR_REL(c + slots);
+        ZR_CODE(0x4C, 0x3B, 0x1D);             // cmp size(%rip), %r11
+        ZR_REL(c + slots + 8);
+        ZR_CODE(0x0F, 0x83);                   // jae rest
+        ZR_REL(c + 42 + 15 * n);
+        ZR_CODE(0x49, 0xC1, 0xEB, 0x0C);       // shr $12, %r11
+        ZR_CODE(0x4D, 0x01, 0xDB);             // add %r11, %r11
+        ZR_CODE(0x4C, 0x03, 0x1D);             // add tags(%rip), %r11
+        ZR_REL(c + slots + 16);
+        ZR_CODE(0x45, 0x0F, 0xB7, 0x1B);       // movzwl (%r11), %r11d
+        for (unsigned i = 0; i < n; i++)
+        {
+            ZR_CODE(0x41, 0x81, 0xFB);         // cmp $tag, %r11d
+            memcpy(p, &tags[i], 4);
+            p += 4;
+            ZR_CODE(0x75, 0x06, 0xFF, 0x25);   // jne over; jmp *to(%rip)
+            ZR_REL(c + slots + 8 * (4 + i));
+        }
+        ZR_CODE(0xFF, 0x25);                   // rest: jmp *rest(%rip)
+        ZR_REL(c + slots + 24);
+    #undef ZR_CODE
+    #undef ZR_REL
+        uint64_t head[4] = {(uint64_t)(uintptr_t)zl_space.base, zl_space.size, (uint64_t)(uintptr_t)zl_space.tags,
+                            (uint64_t)(uintptr_t)rest};
+        memcpy(c + slots, head, sizeof head);
+        for (unsigned i = 0; i < n; i++) memcpy(c + slots + 32 + 8 * i, &to[i], 8);
+        memcpy(c + slots + 32 + 8 * n, tags, n * sizeof(*tags));
+        st->disp = c;
+        st->ndisp = n;
+        return c;
+    }
+    #endif
+
+    // Points every stub's jump where its callers go: the function it calls, or a dispatcher. The
+    // stubs that new code can't call any more are noted in `log` (or NULL).
+    static void zr_routes(ZrReloader *r, FILE *log)
+    {
+    #ifdef ZR_LOADER
+        struct ZrEpoch *now = zr_epoch_now(r);
+        int amb = 0, any = 0, said = 0;
+        const char *state = r->state && now ? zr_state_type(r, now->m, &amb) : NULL;
+        if (amb) state = NULL;
+        // The versions whose callers may not be the current one's: a type isn't the same.
+        for (unsigned i = 0; i < r->nepochs; i++)
+        {
+            struct ZrEpoch *e = r->epochs[i];
+            e->differs = 0;
+            if (!now || e == now || !zr_epoch_runs(r, e)) continue;
+            e->differs = e->m->ntypes != now->m->ntypes;
+            for (unsigned t = 0; t < now->m->ntypes && !e->differs; t++)
+            {
+                const ZcMfType *was = zr_mf_find(e->m, now->m->types[t].c_name);
+                e->differs = !was || !zr_mf_same(was, &now->m->types[t]);
+            }
+            any |= e->differs;
+        }
+        unsigned *tags = (unsigned *)malloc((r->nepochs + 1) * sizeof(*tags));
+        void **to = (void **)malloc((r->nepochs + 1) * sizeof(*to));
+        for (unsigned i = 0; i < r->nfs; i++)
+        {
+            struct ZrStub *st = &r->fs[i];
+            void *rest = st->target;
+            unsigned n = 0;
+            if (now && tags && to && st->pass && st->of && (any || st->nbodies || st->of != now))
+            {
+                rest = zr_route(st, now, state);
+                int stops = !rest;
+                if (stops && !(rest = zr_stub_trap(r, st))) rest = st->target;
+                if (stops && !st->stops && log)
+                {
+                    char who[200];
+                    fprintf(log, "%s%s (%s, and a type it takes or returns changed)", said++ ? ", " :
+                            "reload: can't be called by the new code, make them again: ",
+                            zr_stub_says(st, who, sizeof who), zr_s(st->why));
+                }
+                st->stops = stops;
+                for (unsigned k = 0; k < r->nepochs; k++)
+                {
+                    struct ZrEpoch *e = r->epochs[k];
+                    if (e == now || !zr_epoch_runs(r, e)) continue;
+                    void *t = zr_route(st, e, state);
+                    if (!t && !(t = zr_stub_trap(r, st))) t = st->target;
+                    if (t == rest) continue;
+                    tags[n] = e->tag;
+                    to[n++] = t;
+                }
+            }
+            else
+                st->stops = 0;
+            void *go = n ? zr_dispatch(st, rest, tags, to, n) : rest;
+            zr_slot_set(st->code + 8, go ? go : rest);
+        }
+        if (said) fputc('\n', log);
+        free(tags);
+        free(to);
+    #else
+        (void)r;
+        (void)log;
+    #endif
+    }
+
     // A new stub for `name` (interned), of signature `sig` (or NULL), calling `to`; -1 if
     // there's no memory for it.
     static int zr_stub_new(ZrReloader *r, const char *name, const char *sig, void *to)
@@ -6557,7 +7001,12 @@ raw {
                 st->lhash = l->hash;
             }
         }
+        const ZcMfLambda *own = st->lsig ? zr_lambda_find(zr_lambdas(&r->current), lname) : NULL;
+        const char *const *takes = own ? zr_captures(&r->current, own->c_name) : NULL;
+        st->of = zr_epoch_now(r);
+        if (st->of && !st->drop && (takes || !own)) st->pass = zr_stub_pass(r, name, takes);
         zr_stub_point(st, to);
+        memcpy(code + 8, &to, 8);
         zr_stub_index_name(r, r->nfs);
         zr_stub_index_addr(r, r->nfs);
         return (int)r->nfs++;
@@ -6603,14 +7052,14 @@ raw {
             int same = st->sig && b && !strcmp(st->sig, b);
             free(b);
             if (!same) return "its signature changed";
-            return zr_fwd_types_why(r, now, why, n);
+            return st->of ? NULL : zr_fwd_types_why(r, now, why, n); // (else zr_routes)
         }
         // Not in a manifest: a lambda (by number, not a name that means the same function
         // from one version to the next), an enum's constructor (Type__Variant), or a helper
         // of zc's.
         if (zr_is_lambda_name(st->name)) return "a lambda keeps the body it was made with";
         const char *sep = strstr(st->name, "__");
-        if (sep && sep > st->name && (size_t)(sep - st->name) < 256 && r->types_prev && r->types_now)
+        if (!st->of && sep && sep > st->name && (size_t)(sep - st->name) < 256 && r->types_prev && r->types_now)
         {
             char base[256];
             memcpy(base, st->name, (size_t)(sep - st->name));
@@ -6657,6 +7106,10 @@ raw {
         char why_buf[320];
         const ZcMfLambda *lam_now = zr_lambdas(v);
         const ZcMfLambda *lam_was = r->old_count ? zr_lambdas(&r->old[r->old_count - 1]) : NULL;
+        struct ZrEpoch *epoch = zr_epoch_now(r);
+        int amb = 0;
+        const char *state = r->state && epoch ? zr_state_type(r, epoch->m, &amb) : NULL;
+        if (amb) state = NULL;
         for (unsigned i = 0; i < r->nfs; i++)
         {
             struct ZrStub *st = &r->fs[i];
@@ -6670,6 +7123,7 @@ raw {
             st->before_lsig = st->lsig;
             st->before_lhash = st->lhash;
             st->before_types = st->types;
+            st->before_of = st->of;
             st->types = NULL;
             if (st->lsig && lam_now)
             {
@@ -6716,7 +7170,9 @@ raw {
                 st->lsig = zr_intern(r, zr_strdup(zr_s(m->sig)));
                 st->lhash = m->hash;
                 zr_stub_index_name(r, i);
+                zr_stub_keep_body(st, epoch, r->version, state);
                 zr_stub_point(st, lto);
+                st->of = epoch;
                 continue;
             }
             const ZcMfFunc *b = zr_fntab_get(&now, st->name);
@@ -6741,7 +7197,9 @@ raw {
                 }
                 continue;
             }
+            zr_stub_keep_body(st, epoch, r->version, state);
             zr_stub_point(st, to);
+            st->of = epoch;
         }
         if (n_kept > 4) fprintf(log, ", and %d more", n_kept - 4);
         if (n_kept) fputc('\n', log);
@@ -6756,6 +7214,7 @@ raw {
             if (stub != to) zl_bind(im, k, (uint64_t)(uintptr_t)stub);
         }
     #endif
+        zr_routes(r, log);
         free(now.slot);
     }
 
@@ -6767,9 +7226,18 @@ raw {
         ZrFnTable to;
         zr_fntab_init(&to, back);
         char why[320];
+        // (The crashed version's functions stay for its own callers: a closure it made.)
+        struct ZrEpoch *epoch = zr_epoch_now(r);
+        int amb = 0;
+        const char *state = r->state && epoch ? zr_state_type(r, epoch->m, &amb) : NULL;
+        if (amb) state = NULL;
         for (unsigned i = 0; i < r->nfs; i++)
         {
             struct ZrStub *st = &r->fs[i];
+            unsigned kept = 0;
+            for (unsigned b = 0; b < st->nbodies; b++)
+                if (st->bodies[b].since != crashed) st->bodies[kept++] = st->bodies[b];
+            st->nbodies = kept;
             if (st->made_in == crashed)
             {
                 const ZcMfFunc *b = zr_fntab_get(&to, st->name);
@@ -6777,11 +7245,18 @@ raw {
     #ifdef ZR_LOADER
                 if (!addr && to_v->im && zl_is_func(to_v->im, st->name)) addr = zl_sym(to_v->im, st->name);
     #endif
-                if (addr && !zr_stub_why(r, st, b, 1, why, sizeof why)) zr_stub_point(st, addr);
+                if (addr && !zr_stub_why(r, st, b, 1, why, sizeof why))
+                {
+                    zr_stub_keep_body(st, epoch, crashed - 1, state);
+                    zr_stub_point(st, addr);
+                    st->of = epoch;
+                }
                 continue;
             }
             if (st->changed_in != crashed) continue;
+            if (!st->pinned) zr_stub_keep_body(st, st->before_of, crashed - 1, state);
             zr_stub_point(st, st->before);
+            st->of = st->before_of;
             if (st->before_name && st->before_name != st->name)
             {
                 st->name = st->before_name;
@@ -6823,6 +7298,7 @@ raw {
             st->made_in = st->changed_in = crashed - 1;
         }
         free(to.slot);
+        zr_routes(r, NULL);
     }
 
     #ifdef ZR_LOADER
@@ -6869,7 +7345,10 @@ raw {
         const char *in = zr_intern(r, zr_strdup(name));
         if (!in) return 0;
         int l = zr_stub_live(r, in);
-        if (l >= 0 && r->fs[l].made_in <= c->number) return (uint64_t)(uintptr_t)r->fs[l].code;
+        int amb = 0;
+        const char *state = r->state ? zr_state_type(r, r->types_now, &amb) : NULL;
+        const struct ZrEpoch *own = zr_epoch(r, im->tag);
+        if (l >= 0 && r->fs[l].made_in <= c->number && (!own || zr_route(&r->fs[l], own, amb ? NULL : state))) return (uint64_t)(uintptr_t)r->fs[l].code;
         const ZcMfFunc *fv = zr_fntab_get(&c->was, name), *fn = zr_fntab_get(&c->now, name);
         ZlImage *cur = r->current.im;
         void *to = fn && fn->addr ? fn->addr : cur && zl_is_func(cur, name) ? zl_sym(cur, name) : NULL;
@@ -6886,33 +7365,42 @@ raw {
         }
         else
         {
-            // Not in a manifest: an enum's constructor follows while its type is the same;
-            // zc's helpers follow.
+            // Not in a manifest: zc's helpers follow. But one of a type's (an enum's
+            // constructor, what drops one, what calls a trait object's method: Type__name) is
+            // copied: it takes and calls what this version's code does (zr_routes).
             const char *sep = strstr(name, "__");
-            if (sep && sep > name && (size_t)(sep - name) < 256)
-            {
-                char base[256];
-                memcpy(base, name, (size_t)(sep - name));
-                base[sep - name] = 0;
-                if (zr_mf_find(r->types_now, base) &&
-                    (zr_mf_changed(c->m, r->types_now, base, 0, NULL) || zr_mf_grew(c->m, r->types_now, base)))
-                    return 0;
-            }
+            if (sep && name[0] != '_') return 0;
         }
         return (uint64_t)(uintptr_t)zr_stub_for(r, r->types_now, name, to);
     }
 
+    // Kept code of an old version calls `st` and gets `b`, one of its older functions.
+    static int zr_body_wanted(ZrReloader *r, const struct ZrStub *st, const struct ZrBody *b, const char *state)
+    {
+        struct ZrEpoch *now = zr_epoch_now(r);
+        for (unsigned i = 0; i < r->nepochs; i++)
+            if (r->epochs[i] != now && zr_epoch_runs(r, r->epochs[i]) == 1 &&
+                zr_route(st, r->epochs[i], state) == b->fn)
+                return 1;
+        return now && zr_route(st, now, state) == b->fn;
+    }
+
     // Copies out of version `v` the functions stubs call in it (only those pinned by the
-    // reload of version `pinned_in`, if it isn't 0), and points the stubs at the copies; 0 if
-    // one can't be copied (the stubs stay as they were).
+    // reload of version `pinned_in`, if it isn't 0), and those that code kept from an old
+    // version (what is copied here included) calls through them; points the stubs at the
+    // copies. 0 if one can't be copied (the stubs stay as they were).
     static int zr_copy_called(ZrReloader *r, ZrVersion *v, int pinned_in)
     {
         ZlImage *im = v->im;
         if (!im) return 0;
         int any = 0;
         for (unsigned i = 0; i < r->nfs && !any; i++)
-            any = zl_in(im, (uint64_t)(uintptr_t)zr_stub_target(&r->fs[i])) &&
-                  (!pinned_in || (r->fs[i].pinned && r->fs[i].changed_in == pinned_in));
+        {
+            const struct ZrStub *st = &r->fs[i];
+            any = zl_in(im, (uint64_t)(uintptr_t)st->target) &&
+                  (!pinned_in || (st->pinned && st->changed_in == pinned_in));
+            for (unsigned b = 0; b < st->nbodies && !any; b++) any = zl_in(im, (uint64_t)(uintptr_t)st->bodies[b].fn);
+        }
         if (!any) return 1;
         uint64_t *memo = (uint64_t *)calloc(im->nsyms, sizeof(uint64_t));
         if (!memo) return 0;
@@ -6924,15 +7412,30 @@ raw {
         c.m = vm;
         zr_fntab_init(&c.was, vm);
         zr_fntab_init(&c.now, r->types_now);
+        int amb = 0;
+        const char *st_type = r->state && r->types_now ? zr_state_type(r, r->types_now, &amb) : NULL;
+        char state[256];
+        snprintf(state, sizeof state, "%s", st_type && !amb ? st_type : "");
         size_t bytes = 0;
         int ok = 1;
-        for (unsigned i = 0; i < r->nfs && ok; i++)
+        for (int more = 1; more && ok;)
         {
-            struct ZrStub *st = &r->fs[i];
-            uint64_t t = (uint64_t)(uintptr_t)zr_stub_target(st);
-            if (!zl_in(im, t) || (pinned_in && !(st->pinned && st->changed_in == pinned_in))) continue;
-            unsigned sym = zl_func_at(im, t);
-            ok = sym && zl_copy_out(im, sym, zr_callee, &c, v->owns_globals, memo, &bytes, 0);
+            more = 0;
+            for (unsigned i = 0; i < r->nfs && ok; i++) // (copying can make stubs)
+                for (unsigned b = 0; b <= r->fs[i].nbodies && ok; b++)
+                {
+                    const struct ZrStub *st = &r->fs[i];
+                    int own = b == st->nbodies;
+                    uint64_t t = (uint64_t)(uintptr_t)(own ? st->target : st->bodies[b].fn);
+                    if (!zl_in(im, t)) continue;
+                    unsigned sym = zl_func_at(im, t);
+                    if (sym && memo[sym]) continue;
+                    if (own ? pinned_in && !(st->pinned && st->changed_in == pinned_in)
+                            : !zr_body_wanted(r, st, &st->bodies[b], state[0] ? state : NULL))
+                        continue;
+                    ok = sym && zl_copy_out(im, sym, zr_callee, &c, v->owns_globals, memo, &bytes, 0);
+                    more = 1;
+                }
         }
         free(c.was.slot);
         free(c.now.slot);
@@ -6943,12 +7446,27 @@ raw {
             {
                 struct ZrStub *st = &r->fs[i];
                 uint64_t t = (uint64_t)(uintptr_t)zr_stub_target(st);
-                if (!zl_in(im, t) || (pinned_in && !(st->pinned && st->changed_in == pinned_in))) continue;
-                zr_stub_point(st, (void *)(uintptr_t)memo[zl_func_at(im, t)]);
+                if (zl_in(im, t) && !(pinned_in && !(st->pinned && st->changed_in == pinned_in)))
+                    zr_stub_point(st, (void *)(uintptr_t)memo[zl_func_at(im, t)]);
+                unsigned kept = 0;
+                for (unsigned b = 0; b < st->nbodies; b++)
+                {
+                    struct ZrBody body = st->bodies[b];
+                    uint64_t f = (uint64_t)(uintptr_t)body.fn;
+                    if (zl_in(im, f))
+                    {
+                        unsigned sym = zl_func_at(im, f);
+                        if (memo[sym]) body.fn = (void *)(uintptr_t)memo[sym];
+                        else if (!pinned_in) continue; // nothing kept calls it, and the version goes
+                    }
+                    st->bodies[kept++] = body;
+                }
+                st->nbodies = kept;
             }
             for (unsigned s = 1; s < im->nsyms; s++)
                 if (memo[s] && memo[s] != im->addr[s] && ZL_TYPE(im->syms[s].st_info) == ZL_STT_FUNC) r->copied_fns++;
             r->copied_bytes += bytes;
+            if (pinned_in) zr_routes(r, NULL); // (else zr_release does)
         }
         free(memo);
         return ok;
@@ -6977,6 +7495,8 @@ raw {
             r->kept_data[r->nkept_data++] = im->data;
             im->data = NULL;
         }
+        im->tag = 0; // (its callers are gone)
+        zr_routes(r, NULL);
         zl_free(im);
         memset(v, 0, sizeof(*v));
         r->released++;
@@ -7004,6 +7524,8 @@ raw {
             r->old[w++] = o;
         }
         r->old_count = w;
+        zr_routes(r, NULL);
+        zr_epochs_drop(r, 0);
     }
     #endif
 
@@ -7664,6 +8186,8 @@ raw {
     static void zr_crashed(ZrReloader *r, int sig)
     {
         r->crashes++;
+        const char *how = zr_stopped ? "a call that no function is right for" : zr_sig_name(sig);
+        zr_stopped = 0;
         if (r->can_roll_back && r->old_count > 0)
         {
             int was = r->version;
@@ -7672,7 +8196,7 @@ raw {
                     "reload: version %d crashed (%s); back to version %d. What the crashed code "
                     "did to the heap, globals and libraries isn't undone. Fix and save to try "
                     "again\n",
-                    was, zr_sig_name(sig), r->version);
+                    was, how, r->version);
         }
         else
         {
@@ -7680,7 +8204,7 @@ raw {
             fprintf(stderr,
                     "reload: version %d crashed (%s), with no version to go back to: calls to it "
                     "are skipped until a new version loads. Fix and save\n",
-                    r->version, zr_sig_name(sig));
+                    r->version, how);
         }
     }
 
@@ -8101,6 +8625,9 @@ raw {
         zr_mf_free(r->types_prev);
         r->types_prev = r->types_now;
         r->types_now = nm;
+    #ifdef ZR_LOADER
+        zr_epoch_add(r, &r->current);
+    #endif
 
         // The state, moved to the new layout: the globals into the storage the new version
         // defines (if it does), and the host's block in place.
@@ -8125,6 +8652,11 @@ raw {
         FILE *kept_log = zr_ms_open(&kept_text, &kept_len);
         if (kept_log) zr_stubs_follow(r, kept_log);
         if (kept_log) zr_ms_close(kept_log);
+        // The vtables again: the new version's copies of them hold stubs from here on, which
+        // tell old callers apart.
+        const ZcManifest *live = r->current.im ? zr_version_manifest(&r->current) : NULL;
+        for (unsigned i = 0; live && live->format >= 4 && i < live->nglobals; i++)
+            if (live->globals[i].flags & 2) zr_refill_vtable(r, &live->globals[i]);
     #ifdef ZR_LOADER
         zr_copy_pinned(r);
     #endif
@@ -8255,6 +8787,12 @@ raw {
         for (unsigned i = 0; i < r->nkept_data; i++) zl_ring_give(r->kept_data[i]);
     #endif
         free(r->kept_data);
+        zr_epochs_drop(r, 1);
+        for (unsigned i = 0; i < r->nfs; i++)
+        {
+            free(r->fs[i].pass);
+            free(r->fs[i].bodies);
+        }
         free(r->fs); // the stubs' code is in kept memory, for the process
         free(r->fs_by_name);
         free(r->fs_by_addr);

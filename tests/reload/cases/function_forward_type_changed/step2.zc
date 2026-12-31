@@ -1,7 +1,7 @@
-// A kept function pointer whose function takes a type that changed is not forwarded: the
-// caller passes what it has, in the old layout. It goes on calling the old function, and the
-// reload says why; a function whose types didn't change is forwarded as usual.
-// Pt gains a field: take_pt stays with version 1; take_int is forwarded.
+// A kept function pointer whose function takes a type that changed: the new code, which passes the
+// new layout, calls the new function, as for one whose types didn't change. (Where libtcc loads
+// the versions, expected-memory: it stays on the old function, and the reload says why.)
+// Pt gains a field.
 import "std/io.zc"
 struct Pt { x: int; y: int; }
 struct Holder { on_pt: fn*(Pt) -> int; on_int: fn*(int) -> int; }

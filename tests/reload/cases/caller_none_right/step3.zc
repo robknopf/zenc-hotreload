@@ -1,0 +1,19 @@
+// A closure that captured a Foe, whose layout changes in version 2, stays on its old code; it takes a
+// Hit too, which changes as well. Version 2's code has no function to call: the call says so and
+// the version is undone, as after a crash. Version 1 can call it again. Version 3 makes it again.
+import "std/io.zc"
+import "std/mem.zc"
+struct Foe { gold: i64; hp: int; }
+struct Hit { kind: i64; damage: int; }
+struct State { made: int; on_hit: fn(Hit) -> int; }
+fn make(state: State*) {
+    let foe = Foe{hp: 40};
+    state.on_hit = fn(h: Hit) -> int { return foe.hp - h.damage + 300; };
+}
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.made < 3 { state.made = 3; make(state); }
+    println("version 3 calls it");
+    let left = state.on_hit(Hit{damage: 3});
+    println(f"  {left}");
+}

@@ -1,0 +1,56 @@
+// Calls that reach a stub in other ways, from version 1's ask (its signature changes in version 2) and
+// from version 2's: a trait object's method that takes a Foe by value, a function that
+// returns an enum that holds one, a reserved struct (Spark) that got a field that puts it in other registers. And two that the
+// return address can't tell right (see HOT_RELOAD.md): qsort, a C library's code, calls version
+// 2's compare for both; and version 1's ask passes on the state's own Foe, which was moved.
+import "std/io.zc"
+import "std/mem.zc"
+include <stdlib.h>
+struct Foe { gold: i64; hp: int; }
+@reserve_for_reload(8)
+struct Spark { heat: int; force: f64; }
+enum Loot { Coin(int), Thing(Foe) }
+trait Taker { fn take(self, f: Foe) -> int; }
+struct Bag { extra: int; }
+impl Taker for Bag { fn take(self, f: Foe) -> int { return f.hp + self.extra + 200; } }
+struct State {
+    made: int; ask: void*; bag: Bag; taker: Taker; foe: Foe*;
+    burn: fn*(Spark) -> int; make: fn*(Foe) -> Loot; ptr: fn*(Foe*) -> int;
+    order: fn*(Foe*, Foe*) -> c_int;
+}
+fn burn(s: Spark) -> int { return s.heat + 200; }
+fn ptr(f: Foe*) -> int { return f.hp + 200; }
+fn thing(f: Foe) -> Loot { return Loot::Thing(f); }
+fn order(a: Foe*, b: Foe*) -> c_int { return (c_int)(a.hp - b.hp); }
+fn ask(state: State*, n: int) -> int {
+    let foe = Foe{hp: 5};
+    let t = state.taker.take(foe);
+    let d = state.make(foe);
+    let hp = match d { Loot::Thing(x) => x.hp, Loot::Coin(c) => 0 - c };
+    let s = state.burn(Spark{heat: 6});
+    println(f"  ask of version 2: trait {t}, enum {hp}, spark {s}");
+    let row: Foe[3];
+    row[0] = Foe{hp: 3}; row[1] = Foe{hp: 1}; row[2] = Foe{hp: 2};
+    qsort((void*)&row[0], 3, sizeof(Foe), (fn*(const void*, const void*) -> c_int)state.order);
+    let own = state.ptr(state.foe);
+    println(f"    sorted {row[0].hp} {row[1].hp} {row[2].hp}, the state's own {own}");
+    return 0;
+}
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.made == 0 {
+        state.made = 1;
+        state.ask = (void*)ask;
+        state.bag.extra = 10;
+        state.taker = &state.bag;
+        state.foe = alloc<Foe>();
+        state.foe.hp = 70;
+        state.burn = burn;
+        state.make = thing;
+        state.ptr = ptr;
+        state.order = order;
+    }
+    println("version 2");
+    ((fn*(State*) -> int)state.ask)(state);
+    ask(state, 1);
+}

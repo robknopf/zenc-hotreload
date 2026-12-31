@@ -465,8 +465,9 @@ reload:   Foe: gold added in reserved room (28 of 32 bytes left)
 
 - **A new field is zero**; in a global, its initial value [`reserved_room_globals`].
 - **Callbacks that take the struct follow** their functions, as nothing they are given changed.
-  One that takes or returns a small one by value (up to 16 bytes, room included) doesn't:
-  its registers depend on the fields [`reserved_room_by_value`].
+  One that takes or returns a small one by value (up to 16 bytes, room included) is called by
+  the new code only, as its registers depend on the fields: old code calls the old one
+  [`reserved_room_by_value`].
 - **A field renamed** keeps its value and place, one **removed** leaves a gap that isn't used
   again, and the order in the source doesn't matter [`reserved_room_edits`].
 - **What doesn't fit moves the objects**, as for any struct, to a layout with all the room free
@@ -510,13 +511,27 @@ function of the same name. So:
   a stub too.
 - **A trait object calls the newest code**: its vtable's storage is kept like a global's,
   and its entries are stubs [`trait_object_kept`].
-- **Only while the call means the same**: the same signature, and no type it takes or
-  returns changed (a pointer to the host's block is fine: the block is moved). Once that
-  isn't so, the stub stays on the function it had, and the reload says so: `old code still
-  runs for: take_pt (it takes or returns a Pt, which changed)`
-  [`function_forward_type_changed`]. That old function keeps running, and what it calls by
-  name runs the newest version's code where the call still means the same
-  [`old_function_calls_new`].
+- **Only while the signature is the same.** Once it isn't, the stub stays on the function it
+  had, and the reload says so: `old code still runs for: greet (its signature changed)`
+  [`function_forwarded`]. That old function keeps running, and what it calls by name runs the
+  newest version's code where the call still means the same [`old_function_calls_new`].
+- **When the layout of a type it takes or returns changes, each caller gets the function that
+  fits it.** The new code passes the new layout, and calls the new function
+  [`caller_pointer_moved`], [`function_forward_type_changed`]. Old code that still runs passes
+  the old one, and calls the newest function whose types are laid out as its own version's,
+  with any number of versions alive [`caller_versions`], [`caller_crash`], [`caller_thread`].
+  That goes for a value, one returned, a small struct that got a field in its reserved room
+  (which may move it to other registers), a trait object's methods [`caller_other_ways`], and
+  a pointer to such a type, which is taken to lead to the caller's own layout. The Reloader
+  tells callers apart by the address they return to. So:
+  - **A call from a C library or the host counts as the new code's**, also when old code
+    asked for it: `qsort` started by an old function, on an array of the old layout, calls
+    the new comparison, which reads it wrong [`caller_other_ways`].
+  - **Old code that passes on a pointer it read from the state** passes the new layout (the
+    state was moved) to the old function, which reads it wrong, as the old code itself would
+    [`caller_other_ways`].
+  - A pointer to the host's block is fine for the new function whoever calls: the block is
+    moved in place.
 - **A closure kept from before runs the same lambda of the new version**: the one with the
   same body (found wherever it moved in the file), or else, if its body was edited, the one
   going to the same place, taking and capturing the same. zc names a lambda by where it
@@ -541,9 +556,14 @@ function of the same name. So:
     [`lambda_captured_state`]. Do it when the module's version changes, or keep what closures
     need in the state and capture only the pointer to that.
   - **A closure whose captures are the same runs the new body also when a type it takes or
-    returns changed**: who calls it is the new code, with new values [`lambda_param_layout`].
-    (An old function that still runs and calls it passes old ones, which the new body reads
-    wrong.) A function pointer kept from before doesn't: see above.
+    returns changed** [`lambda_param_layout`], and for old code the old one, as a function
+    does.
+  - **One that stays on its old body and takes or returns a type that changed can't be called
+    by the new code**: no body reads both what it captured and what it's given. The reload says
+    `can't be called by the new code, make them again: ...`, and a call stops the version, as a
+    crash does, instead of running wrong [`caller_none_right`]. A pointer to a type that only
+    got fields after those it had is fine [`caller_pointer_none_right`] (unless the old body
+    walks an array of them). Make such closures again in `@after_reload`.
 - **A string literal** kept from an old version (or any constant) still reads the same: the
   module's literals are in a pool the Reloader keeps, one copy of each
   [`string_literal_kept`], [`string_literal_old_deleted`].
@@ -629,8 +649,9 @@ The lines:
 | `hp dropped (if it was renamed, to what isn't known: 2 of type int32_t gone, 1 added)` | fields of `hp`'s type were added too, but which of them it became, if any, can't be told, so its value isn't moved [`field_renamed_ambiguous`] |
 | `back to their initial values: ...` | globals reset: `@reset_on_reload`, or an edited initial value |
 | `thread-locals back to their initial values, in every thread: ...` | `@thread_local` statics whose type's layout changed |
-| `function pointers in the state: ...` | which now call the new code, and which still call the old, and why |
-| `old code still runs for: ...` | old functions that don't run the new code, and why: signature changed, a type they take or return changed, or gone |
+| `function pointers in the state: ...` | which now call the new code (`from old code, the old one`: a type it takes or returns changed, so old code that still runs gets the old function), and which still call the old, and why |
+| `old code still runs for: ...` | old functions that don't run the new code, and why: signature changed, gone, or a closure captured a type that changed |
+| `can't be called by the new code, make them again: ...` | those of them that take or return a type that changed too: a call from the new code stops the version |
 
 `type_changed("T")` says whether the type `T` changed, itself or through what it holds (not when
 fields were only added, removed or renamed in place, in a struct with reserved room).
@@ -670,8 +691,9 @@ loaded: the one running and the one a crash goes back to. Every older one is rel
 whole, its memory and its registration with debuggers [`old_versions_released`]. Nothing
 can still reach it: function pointers are stubs, literals are the pool's, globals the
 store's. The one exception is a function a stub stays on (above): it is copied out of its
-version when the stub stops following, a few hundred bytes, and kept. So a long session's
-memory grows only with those copies, the pool's new literals and the stubs (16 bytes for
+version when the stub stops following, a few hundred bytes, and kept, with the functions such
+kept code calls through stubs. So a long session's memory grows only with those copies (in
+pages of their own, 4 KB at least for each version with some), the pool's new literals and the stubs (16 bytes for
 each function whose address was taken), not with the size of the module: at 1000 generated
 modules, over 40 reloads, the host stays between 92 and 132 MB (with shared libraries it
 grew 28 MB a reload; shrunk, 2.3 MB). Nothing is written to disk but the C file.
@@ -810,7 +832,7 @@ pending on` lets a breakpoint wait for the module. lldb reads the same interface
   [`manifest_describes_types`], every global with its type, address and initial value,
   every function with its address and C signature, and every lambda (`_zc_manifest_lambdas`:
   where it is, what it takes and captures, a hash of its C; and `_zc_manifest_captures`, the
-  types of what it captured). A module with structs with
+  types of what it captures, takes and returns). A module with structs with
   reserved room also has `_zc_manifest_rooms`: where each room is and how much of it is used.
 - **Loading.** Each version is compiled by libtcc to an object file (`-gdwarf`), which the
   `Reloader` reads, removes and loads itself, as a linker would: its sections into memory
@@ -854,6 +876,14 @@ pending on` lets a breakpoint wait for the module. lldb reads the same interface
   decides, for each stub, whether its name follows (the manifest's signatures and types;
   for a lambda, the manifest's lambdas), and writes the new address there, or pins it.
   Direct calls stay direct. What `symbol()` returns is a stub as well.
+- **Dispatchers.** A stub whose function takes or returns a type that changed, while code of
+  a version with the old layout may still run, jumps to a dispatcher instead: about 40 bytes
+  of code that take the return address off the stack (without moving it), look up in a table
+  which version the 4 KB page it's in belongs to, and jump to that version's function. Every
+  version, and the code copied out of each, is in pages of its own for that. It uses `%r11`
+  only, which passes nothing in either x86-64 convention, and costs about 1 ns a call (Core
+  i7-4790K). tcc never turns a call into a jump, so in a module the return address is always
+  the caller's. Once no old code can call it, the stub jumps straight to the function again.
 - **The pool.** A read-only object with no relocation in it (a string literal, a number, a
   table of them) is loaded from a pool in kept memory: one copy of each, by its bytes and,
   if it has one, its name.
@@ -862,14 +892,17 @@ pending on` lets a breakpoint wait for the module. lldb reads the same interface
   pinned to was copied out of it first, when the stub was pinned: its bytes into kept
   memory, its relocations applied again there, a call to a function of the same version
   going through that function's stub if the call still means the same (the same
-  signature, no type changed since), the rest copied with it.
+  signature, no type changed since), the rest copied with it. The older functions a dispatcher
+  has are copied out too, if code kept of an old version calls them, and dropped if not.
 - **Vtables** are refilled from a constant copy of the new version's (stubs too).
 - **Crashes.** `call()` sets a `sigsetjmp` point and runs the function; handlers for
   SIGSEGV, SIGBUS, SIGFPE and SIGILL (on an alternate stack, so a stack overflow is caught
   too) jump back to it while module code runs, and otherwise do what the handler there
   before would have. Each reload keeps what undoing it needs: the version replaced (kept
   loaded), a copy of the host's block before the move, the storage the globals had, the bytes
-  of each global it reset, and where each stub it moved or pinned pointed before.
+  of each global it reset, and where each stub it moved or pinned pointed before. The crashed
+  version's functions stay in the dispatchers for code of its own that is kept (a closure it
+  made).
 - **Order of a reload:** build and compile the new version; check its state can move (or
   refuse); the old version's `@before_reload`; switch; move the state; reset what is
   `@reset_on_reload` or has an edited initial value; refill vtables; move the stubs, and

@@ -1,0 +1,41 @@
+--- step 1
+version 1
+  ask of version 1: value 200, pointer 105, large 7 2 100 5, lambda 105
+--- step 2
+reload: changes in version 2:
+reload:   Big: size 32 -> 40 bytes, foe resized from 4 to 16 bytes
+reload:   Foe: size 4 -> 16 bytes, alignment 4 -> 8, gold added at byte 0, hp moved from byte 0 to 8
+reload: function pointers in the state: state.by_val now calls the new val (from old code, the old one: a type it takes or returns changed), state.ptr now calls the new ptr (from old code, the old one: a type it takes or returns changed), state.big now calls the new big (from old code, the old one: a type it takes or returns changed)
+reload: old code still runs for: ask (its signature changed)
+Foe changed: yes
+version 2
+  ask of version 1: value 200, pointer 105, large 7 2 100 5, lambda 105
+  ask of version 2: value 300, pointer 205, large 7 2 200 5, lambda 205
+--- step 3
+reload: changes in version 3:
+reload:   Big: size 40 -> 64 bytes, x added at byte 0, 3 fields shifted down 8 bytes (a to c), foe resized from 16 to 32 bytes, foe moved from byte 24 to 32
+reload:   Foe: size 16 -> 32 bytes, tag added at byte 8, armor added at byte 16, hp moved from byte 8 to 24
+reload: function pointers in the state: state.by_val now calls the new val (from old code, the old one: a type it takes or returns changed), state.ptr now calls the new ptr (from old code, the old one: a type it takes or returns changed), state.big now calls the new big (from old code, the old one: a type it takes or returns changed)
+reload: old code still runs for: ask (its signature changed)
+Foe changed: yes
+version 3
+  ask of version 1: value 200, pointer 105, large 7 2 100 5, lambda 105
+  ask of version 2: value 300, pointer 205, large 7 2 200 5, lambda 205
+  ask of version 3: value 400, pointer 305, large 7 2 300 5, lambda 305
+--- step 4
+reload: function pointers in the state: state.by_val now calls the new val, state.ptr now calls the new ptr, state.big now calls the new big
+Foe changed: no
+version 4
+  ask of version 1: value 200, pointer 105, large 7 2 100 5, lambda 105
+  ask of version 2: value 300, pointer 205, large 7 2 200 5, lambda 205
+  ask of version 4: value 500, pointer 405, large 7 2 400 5, lambda 405
+--- step 5
+reload: changes in version 5:
+reload:   Big: size 64 -> 40 bytes, 3 fields shifted up 8 bytes (a to c), foe resized from 32 to 16 bytes, foe moved from byte 32 to 24, x removed
+reload:   Foe: size 32 -> 16 bytes, hp moved from byte 24 to 8, tag removed, armor removed
+reload: function pointers in the state: state.by_val now calls the new val (from old code, the old one: a type it takes or returns changed), state.ptr now calls the new ptr (from old code, the old one: a type it takes or returns changed), state.big now calls the new big (from old code, the old one: a type it takes or returns changed)
+Foe changed: yes
+version 5
+  ask of version 1: value 200, pointer 105, large 7 2 100 5, lambda 105
+  ask of version 2: value 600, pointer 505, large 7 2 500 5, lambda 505
+  ask of version 5: value 600, pointer 505, large 7 2 500 5, lambda 505

@@ -1,0 +1,75 @@
+--- step 1
+Foe: size 48 align 8
+  hp: int32_t at 0
+  mp: int64_t at 8
+hp 11, by a hidden pointer 11, same object: 1, hit of version 1
+--- step 2
+Foe: size 48 align 8
+  hp: int32_t at 0
+  mp: int64_t at 8
+  gold: int32_t at 16
+reload: changes in version 2:
+reload:   Foe: gold added in reserved room (28 of 32 bytes left)
+reload: function pointers in the state: state.hit now calls the new hit
+Foe changed: no
+hp 12, by a hidden pointer 12, same object: 1, hit of version 2, gold 0
+(crashed)
+hp 13, by a hidden pointer 13, same object: 1, hit of version 101
+--- step 3
+Foe: size 48 align 8
+  hp: int32_t at 0
+  mp: int64_t at 8
+  gold: int32_t at 20
+reload: changes in version 2:
+reload:   Foe: gold added in reserved room (24 of 32 bytes left)
+reload: function pointers in the state: state.hit now calls the new other
+Foe changed: no
+hp 14, by a hidden pointer 14, same object: 1, hit of version 103, gold 0
+--- step 4
+Foe: size 128 align 8
+  hp: int32_t at 0
+  mp: int64_t at 8
+  gold: int32_t at 16
+  big: int64_t[9] at 24
+reload: changes in version 3:
+reload:   Foe: size 48 -> 128 bytes, gold moved from byte 20 to 16, big added at byte 24
+reload:   Foe: what was added doesn't fit in its reserved room (24 of 32 bytes left), so every Foe moves, to a new layout with all of it free
+reload: moved the heap: 1 block to the new layout, 1 pointer to it, keeping 48 bytes of old blocks (48 bytes in all): state.foe->big added
+reload: function pointers in the state: state.hit still calls the old other (it takes or returns a Foe, which changed)
+reload: old code still runs for: hit (it takes or returns a Foe, which changed), other (it takes or returns a Foe, which changed)
+Foe changed: yes
+hp 15, by a hidden pointer 14, same object: 0, hit of version 103, gold 7
+(crashed)
+hp 15, by a hidden pointer 15, same object: 1, hit of version 103, gold 7
+--- step 5
+Foe: size 48 align 8
+  hp: int32_t at 0
+  mp: int64_t at 8
+  gold: int32_t at 20
+  silver: int32_t at 24
+reload: changes in version 3:
+reload:   Foe: silver added in reserved room (20 of 32 bytes left)
+reload: function pointers in the state: state.hit now calls the new other
+Foe changed: no
+hp 16, by a hidden pointer 16, same object: 1, hit of version 105, gold 7, silver 0
+--- step 6
+Foe: size 48 align 8
+  hp: int32_t at 0
+  mp: int64_t at 8
+  gold: int32_t at 20
+  silver: int32_t at 24
+reload: function pointers in the state: state.hit now calls the new other
+Foe changed: no
+hp 17, by a hidden pointer 17, same object: 1, hit of version 106, gold 7, silver 0
+--- step 7
+Foe: size 48 align 8
+  hp: int32_t at 0
+  mp: int64_t at 8
+  gold: int32_t at 20
+reload: changes in version 5:
+reload:   Foe: silver removed (nothing moves)
+reload: function pointers in the state: state.hit now calls the new other
+Foe changed: no
+hp 18, by a hidden pointer 18, same object: 1, hit of version 107, gold 8
+(crashed)
+hp 19, by a hidden pointer 19, same object: 1, hit of version 206, gold 8, silver 0

@@ -35,10 +35,9 @@ reload: changes in version 3:
 reload:   Foe: size 48 -> 128 bytes, gold moved from byte 20 to 16, big added at byte 24
 reload:   Foe: what was added doesn't fit in its reserved room (24 of 32 bytes left), so every Foe moves, to a new layout with all of it free
 reload: moved the heap: 1 block to the new layout, 1 pointer to it, keeping 48 bytes of old blocks (48 bytes in all): state.foe->big added
-reload: function pointers in the state: state.hit still calls the old other (it takes or returns a Foe, which changed)
-reload: old code still runs for: hit (it takes or returns a Foe, which changed), other (it takes or returns a Foe, which changed)
+reload: function pointers in the state: state.hit now calls the new other (from old code, the old one: a type it takes or returns changed)
 Foe changed: yes
-hp 15, by a hidden pointer 14, same object: 0, hit of version 103, gold 7
+hp 15, by a hidden pointer 14, same object: 0, hit of version 104, gold 7
 (crashed)
 hp 15, by a hidden pointer 15, same object: 1, hit of version 103, gold 7
 --- step 5

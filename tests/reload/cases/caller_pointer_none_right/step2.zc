@@ -1,0 +1,26 @@
+// Closures that captured a Foe, whose layout changes in version 2, stay on their old code, and take a
+// pointer to a type that changes too. A Mob only got a field after those it had: the old code
+// reads the new one right, and is called. A Hit's field moved: that call stops the version.
+import "std/io.zc"
+import "std/mem.zc"
+struct Foe { gold: i64; hp: int; }
+struct Mob { hp: int; armor: i64; }
+struct Hit { kind: i64; damage: int; }
+struct State { mob: Mob*; hit: Hit*; near: fn(Mob*) -> int; far: fn(Hit*) -> int; }
+fn make(state: State*) {
+    let foe = Foe{hp: 40};
+    state.near = fn(m: Mob*) -> int { return foe.hp + m.hp + 200; };
+    state.far = fn(h: Hit*) -> int { return foe.hp - h.damage + 200; };
+}
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.mob == NULL {
+        state.mob = alloc<Mob>();
+        state.mob.hp = 7;
+        state.hit = alloc<Hit>();
+        state.hit.damage = 3;
+        make(state);
+    }
+    println(f"version 2: near {state.near(state.mob)}");
+    println(f"  far {state.far(state.hit)}");
+}

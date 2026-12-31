@@ -1,0 +1,8 @@
+--- step 1
+version 1: 105 105, the thread's wrong: 0
+--- step 2
+reload: changes in version 2:
+reload:   Foe: size 4 -> 16 bytes, alignment 4 -> 8, gold added at byte 0, hp moved from byte 0 to 8
+reload: function pointers in the state: shared.by_val now calls the new val (from old code, the old one: a type it takes or returns changed)
+Foe changed: yes
+version 2: 205 205, the thread's wrong: 0

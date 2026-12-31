@@ -1,6 +1,6 @@
 // A small struct with reserved room passed by value goes in registers, chosen by its fields'
-// types: with a field added, in others. A callback that takes one by value then stays on its
-// old code, as for any change; one that takes a pointer to it follows.
+// types: with a field added, in others. The new code calls the new callback that takes one
+// by value, and old code would call the old one; one that takes a pointer to it just follows.
 import "std/io.zc"
 @reserve_for_reload(8)
 struct Hit { hp: int; }

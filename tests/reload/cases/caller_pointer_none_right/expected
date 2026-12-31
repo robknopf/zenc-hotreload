@@ -1,0 +1,16 @@
+--- step 1
+version 1: near 147
+  far 137
+--- step 2
+reload: changes in version 2:
+reload:   Foe: size 4 -> 16 bytes, alignment 4 -> 8, gold added at byte 0, hp moved from byte 0 to 8
+reload:   Hit: size 4 -> 16 bytes, alignment 4 -> 8, kind added at byte 0, damage moved from byte 0 to 8
+reload:   Mob: size 4 -> 16 bytes, alignment 4 -> 8, armor added at byte 8
+reload: moved the heap: 2 blocks to the new layout, 2 pointers to them, keeping 8 bytes of old blocks (8 bytes in all): state.mob->armor added, state.hit->kind added
+reload: old code still runs for: a lambda in make, to state.near (it captured a Foe, which changed), a lambda in make, to state.far (it captured a Foe, which changed)
+reload: can't be called by the new code, make them again: a lambda in make, to state.far (it captured a Foe, which changed, and a type it takes or returns changed)
+Foe changed: yes
+version 2: near 147
+  far (crashed)
+version 1: near 147
+  far 137

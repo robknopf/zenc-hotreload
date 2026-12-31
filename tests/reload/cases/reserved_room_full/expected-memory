@@ -1,0 +1,43 @@
+--- step 1
+hp 11, by a hidden pointer 11, same object: 1, hit of version 1
+--- step 2
+reload: changes in version 2:
+reload:   Foe: a added in reserved room (12 of 16 bytes left)
+reload: function pointers in the state: state.hit now calls the new hit
+Foe changed: no
+hp 12, by a hidden pointer 12, same object: 1, hit of version 2, a 0
+--- step 3
+reload: changes in version 3:
+reload:   Foe: b added in reserved room (0 of 16 bytes left)
+reload:   Foe: no reserved room left: adding another field moves every Foe
+reload: function pointers in the state: state.hit now calls the new hit
+Foe changed: no
+hp 13, by a hidden pointer 13, same object: 1, hit of version 3, a 1, b 0
+--- step 4
+reload: changes in version 4:
+reload:   Foe: size 32 -> 56 bytes, c added at byte 32
+reload:   Foe: what was added doesn't fit in its reserved room (0 of 16 bytes left), so every Foe moves, to a new layout with all of it free
+reload: moved the heap: 1 block to the new layout, 1 pointer to it, keeping 32 bytes of old blocks (32 bytes in all): state.foe->c added
+reload: function pointers in the state: state.hit still calls the old hit (it takes or returns a Foe, which changed)
+reload: old code still runs for: hit (it takes or returns a Foe, which changed)
+Foe changed: yes
+hp 14, by a hidden pointer 13, same object: 0, hit of version 3, a 1, b 2, c 0
+--- step 5
+reload: changes in version 5:
+reload:   Foe: d added in reserved room (8 of 16 bytes left)
+Foe changed: no
+hp 15, by a hidden pointer 13, same object: 0, hit of version 3, a 1, b 2, c 3, d 0
+--- step 6
+reload: changes in version 6:
+reload:   Foe: e added in reserved room (0 of 16 bytes left)
+reload:   Foe: no reserved room left: adding another field moves every Foe
+Foe changed: no
+hp 16, by a hidden pointer 13, same object: 0, hit of version 3, a 1, b 2, c 3, d 4, e 0
+--- step 7
+reload: changes in version 7:
+reload:   Foe: size 56 -> 80 bytes, g added at byte 56
+reload:   Foe: what was added doesn't fit in its reserved room (0 of 16 bytes left), so every Foe moves, to a new layout with all of it free
+reload: moved the heap: 1 block to the new layout, 1 pointer to it, keeping 56 bytes of old blocks (88 bytes in all): state.foe->g added
+reload: old code still runs for: hit (it takes or returns a Foe, which changed)
+Foe changed: yes
+hp 17, by a hidden pointer 13, same object: 0, hit of version 3, a 1, b 2, c 3, d 4, g 0, e 5

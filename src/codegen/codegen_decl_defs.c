@@ -535,30 +535,37 @@ static unsigned long long reload_lambda_text(const char *text, const char *name,
     return h;
 }
 
-// --reload: the C types of what a lambda captures (a pointer, by reference), as the elements of a
-// C array that ends with a 0: its entry's in the manifest's _zc_manifest_captures. NULL if it
-// captures nothing.
+// --reload: the C types of what a lambda captures (a pointer, by reference), a 0, those of its
+// result and its parameters, and a 0, as the elements of a C array: its entry's in the
+// manifest's _zc_manifest_captures.
 static char *reload_captures(const ASTNode *node)
 {
-    size_t size = 2;
+    size_t size = 1;
     size_t used = 0;
     char *out = NULL;
-    for (int i = 0; i < node->lambda.capture_count; i++)
+    int captures = node->lambda.capture_count;
+    for (int i = 0; i < captures + 1 + node->lambda.count; i++)
     {
-        // (as emit_lambda_ctx_field has them)
-        Type *type = node->lambda.captured_types_info[i];
-        int by_ref = node->lambda.capture_modes && node->lambda.capture_modes[i] == 1;
+        const Type *fn = node->type_info;
+        Type *type = i < captures                   ? node->lambda.captured_types_info[i]
+                     : !fn                          ? NULL
+                     : i == captures                ? fn->inner
+                     : i - captures - 1 < fn->count ? fn->args[i - captures - 1]
+                                                    : NULL;
+        int by_ref =
+            i < captures && node->lambda.capture_modes && node->lambda.capture_modes[i] == 1;
+        // (one that nothing told as emit_lambda_ctx_field has it, or the function's head)
         char *name = type ? type_to_c_string(by_ref ? type_new_ptr(type) : type, 0)
-                          : xstrdup(by_ref ? "int*" : "int");
-        size += strlen(name) + 4;
+                          : xstrdup(i >= captures ? "void*"
+                                    : by_ref      ? "int*"
+                                                  : "int");
+        size += strlen(name) + 8;
         out = xrealloc(out, size);
-        str_appendf(out, size, &used, "\"%s\", ", name);
+        str_appendf(out, size, &used, "%s\"%s\", ", i == captures ? "0, " : "", name);
         zfree(name);
     }
-    if (out)
-    {
-        str_appendf(out, size, &used, "0");
-    }
+    out = xrealloc(out, size + 1);
+    str_appendf(out, size + 1, &used, "0");
     return out;
 }
 

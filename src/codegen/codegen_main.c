@@ -913,9 +913,10 @@ static void emit_reload_rooms(ParserContext *ctx, ASTNode *const *types, int cou
     }
 }
 
-// --reload: the types of what each lambda captures, beside the manifest as its lambdas are:
-// through `const ZcMfCaptures *_zc_manifest_captures(void)`, which only a module with a lambda
-// that captures something has. `types` ends with a 0, and the table with an empty entry.
+// --reload: the types of what each lambda captures and takes, beside the manifest as its lambdas
+// are: through `const ZcMfCaptures *_zc_manifest_captures(void)`, which only a module with
+// lambdas has. `types` is what it captures, a 0, its result and its parameters, a 0. The table
+// ends with an empty entry.
 static void emit_reload_captures(ParserContext *ctx)
 {
     int count = 0;

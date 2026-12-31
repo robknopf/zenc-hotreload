@@ -654,7 +654,7 @@ struct ParserContext
             char *c_name;  ///< Its C name (lambda_c_name).
             char *key;
             char *sig;
-            char *captures; ///< The C types of what it captures, or NULL (reload_captures).
+            char *captures; ///< The C types of what it captures and takes (reload_captures).
             unsigned long long hash;
         } *reload_lambdas;
         int reload_lambda_count;

@@ -1,0 +1,23 @@
+// Callers told apart, across crashes. Version 2 changes Foe, makes a closure (kept in a global)
+// that calls the state's function with a Foe of its own, and crashes: version 1 calls version
+// 1's function again, and the closure, on version 2's code, version 2's. Version 3 lays Foe out
+// another way, and version 4 crashes after it.
+import "std/io.zc"
+import "std/mem.zc"
+struct Foe { tag: i64; hp: int; }
+struct State { made: int; by_val: fn*(Foe) -> int; ptr: fn*(Foe*) -> int; }
+struct Kept { have: bool; ask: fn() -> int; }
+let kept: Kept;
+fn val(f: Foe) -> int { return f.hp + 400; }
+fn ptr(f: Foe*) -> int { return f.hp + 400; }
+fn crash(at: int) { let p = (int*)(usize)at; *p = 1; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.made == 0 { state.made = 1; state.by_val = val; state.ptr = ptr; }
+    let foe = Foe{hp: 5};
+    let a = state.by_val(foe);
+    let b = state.ptr(&foe);
+    println(f"version 4: {a} {b}");
+    if kept.have { println(f"  the closure: {kept.ask()}"); }
+    crash(0);
+}

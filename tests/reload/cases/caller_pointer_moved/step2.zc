@@ -1,0 +1,17 @@
+// The headline of callers told apart: a function (hit) kept as a pointer in the state takes a pointer
+// to a Foe, whose layout changes in version 2, and version 3 puts it back. The new code calls the
+// new function, with the Foe moved.
+import "std/io.zc"
+import "std/mem.zc"
+struct Foe { gold: i64; hp: int; }
+struct State { foe: Foe*; on_hit: fn*(Foe*) -> int; }
+fn hit(f: Foe*) -> int { return f.hp + 200; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.foe == NULL {
+        state.foe = alloc<Foe>();
+        state.foe.hp = 5;
+        state.on_hit = hit;
+    }
+    println(f"version 2: {state.on_hit(state.foe)}");
+}

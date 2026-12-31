@@ -1,0 +1,47 @@
+// A caller of each of three versions alive: asks[i] is version i+1's ask, kept as a void*, whose
+// signature changes each time, so it stays on its old code. Each calls what the state holds: a
+// function and a lambda that take a Foe by value, a function that takes a pointer to one, and
+// one that returns a large struct (through memory). Foe changes in versions 2 and 3, and
+// version 4 changes nothing but the numbers; version 5 lays Foe out as version 2 did, so
+// version 2's ask gets version 5's functions. Many arguments, so that every register is used.
+import "std/io.zc"
+import "std/mem.zc"
+struct Foe { gold: i64; hp: int; }
+struct Big { a: i64; b: i64; c: i64; foe: Foe; }
+struct State {
+    made: int; asks: void*[6];
+    by_val: fn*(Foe, int, int, int, int, int, int, f64, f64) -> int;
+    ptr: fn*(Foe*) -> int;
+    big: fn*(int, Foe) -> Big;
+    lam: fn(Foe) -> int;
+}
+fn val(f: Foe, a: int, b: int, c: int, d: int, e: int, g: int, x: f64, y: f64) -> int {
+    return f.hp + a + b * 2 + c * 3 + d * 4 + e * 5 + g * 6 + (int)(x * 2.0) + (int)(y * 4.0) + 200;
+}
+fn ptr(f: Foe*) -> int { return f.hp + 200; }
+fn big(n: int, f: Foe) -> Big { return Big{a: n, b: 2, c: 200, foe: f}; }
+fn ask(state: State*, m: int) -> int {
+    let foe = Foe{hp: 5};
+    let b = state.big(7, foe);
+    let v = state.by_val(foe, 1, 2, 3, 4, 5, 6, 1.5, 0.25);
+    let p = state.ptr(&foe);
+    let l = state.lam(foe);
+    println(f"  ask of version 2: value {v}, pointer {p}, large {b.a} {b.b} {b.c} {b.foe.hp}, lambda {l}");
+    return 0;
+}
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.made == 0 {
+        state.by_val = val;
+        state.ptr = ptr;
+        state.big = big;
+        let k = 1;
+        state.lam = fn(f: Foe) -> int { return f.hp + k - 1 + 200; };
+    }
+    if state.made < 2 {
+        state.asks[state.made] = (void*)ask;
+        state.made = state.made + 1;
+    }
+    println("version 2");
+    for i in 0..state.made { ((fn*(State*) -> int)state.asks[i])(state); }
+}

@@ -1,0 +1,21 @@
+--- step 1
+version 1
+  ask of version 1: trait 115, enum 5, spark 106
+    sorted 1 2 3, the state's own 170
+  ask of version 1: trait 115, enum 5, spark 106
+    sorted 1 2 3, the state's own 170
+--- step 2
+reload: changes in version 2:
+reload:   Foe: size 4 -> 16 bytes, alignment 4 -> 8, gold added at byte 0, hp moved from byte 0 to 8
+reload:   Loot: size 8 -> 24 bytes, alignment 4 -> 8, data resized from 4 to 16 bytes, data moved from byte 4 to 8
+reload:   Spark: force added in reserved room (0 of 8 bytes left)
+reload:   Spark: no reserved room left: adding another field moves every Spark
+reload: moved the heap: 1 block to the new layout, 1 pointer to it, keeping 4 bytes of old blocks (4 bytes in all): state.foe->gold added
+reload: function pointers in the state: state.burn now calls the new burn (from old code, the old one: a type it takes or returns changed), state.make now calls the new thing (from old code, the old one: a type it takes or returns changed), state.ptr now calls the new ptr (from old code, the old one: a type it takes or returns changed), state.order now calls the new order (from old code, the old one: a type it takes or returns changed)
+reload: old code still runs for: ask (its signature changed)
+Foe changed: yes
+version 2
+  ask of version 1: trait 115, enum 5, spark 106
+    sorted 3 2 1, the state's own 100
+  ask of version 2: trait 215, enum 5, spark 206
+    sorted 1 2 3, the state's own 270

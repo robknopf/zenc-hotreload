@@ -1,0 +1,36 @@
+// A thread started by version 1 stays in its code, which calls a function and a lambda with a Foe
+// by value over and over, while version 2, which lays Foe out another way, is loaded and runs:
+// it gets version 1's functions all along, and version 2's code version 2's.
+import "std/io.zc"
+import "std/mem.zc"
+import "std/thread.zc"
+include <unistd.h>
+struct Foe { hp: int; }
+struct Shared { by_val: fn*(Foe) -> int; lam: fn(Foe) -> int; calls: i64; wrong: i64; stop: bool; done: bool; }
+let shared: Shared;
+fn val(f: Foe) -> int { return f.hp + 100; }
+fn work() {
+    while !shared.stop {
+        let foe = Foe{hp: 5};
+        if shared.by_val(foe) != 105 { shared.wrong = shared.wrong + 1; }
+        if shared.lam(foe) != 105 { shared.wrong = shared.wrong + 1; }
+        shared.calls = shared.calls + 1;
+    }
+    shared.done = true;
+}
+@link_name("reload_step")
+fn reload_step(state: void*) {
+    if shared.by_val == NULL {
+        shared.by_val = val;
+        let k = 0;
+        shared.lam = fn(f: Foe) -> int { return f.hp + k + 100; };
+        let t = Thread::spawn(fn() { work(); }).unwrap();
+        t.detach();
+    }
+    let from = shared.calls;
+    while shared.calls < from + 1000 { }
+    let foe = Foe{hp: 5};
+    let a = shared.by_val(foe);
+    let b = shared.lam(foe);
+    println(f"version 1: {a} {b}, the thread's wrong: {shared.wrong}");
+}
