@@ -5,7 +5,9 @@
 #include "../ast/ast.h"
 #include "../utils/format_expr.h"
 
-char *format_expression_as_c(struct ParserContext *ctx, struct ASTNode *node)
+// What `emit` writes for `node`, as a string.
+static char *format_as_c(struct ParserContext *ctx, struct ASTNode *node,
+                         void (*emit)(struct ParserContext *, struct ASTNode *))
 {
     if (!ctx || !node)
     {
@@ -16,11 +18,21 @@ char *format_expression_as_c(struct ParserContext *ctx, struct ASTNode *node)
     {
         return NULL;
     }
-    codegen_expression(ctx, node);
+    emit(ctx, node);
     char *result = emitter_take_string(&ctx->cg.emitter);
     emitter_pop(&ctx->cg.emitter);
     // Copy to arena so callers don't need system heap management
     char *arena_copy = result ? xstrdup(result) : NULL;
     zfree(result);
     return arena_copy;
+}
+
+char *format_expression_as_c(struct ParserContext *ctx, struct ASTNode *node)
+{
+    return format_as_c(ctx, node, codegen_expression);
+}
+
+char *format_initializer_as_c(struct ParserContext *ctx, struct ASTNode *node)
+{
+    return format_as_c(ctx, node, emit_initializer);
 }

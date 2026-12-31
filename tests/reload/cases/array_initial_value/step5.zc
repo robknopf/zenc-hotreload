@@ -1,0 +1,40 @@
+// Globals and static locals that are arrays with an initial value (of numbers, arrays, structs,
+// structs that hold arrays, strings): they keep their values across an edit of other code; an
+// element edited in the initial value puts the whole array back to it, and a crash in the version
+// that did so undoes that.
+import "std/io.zc"
+fn crash(at: int) -> int {
+    let p = (int*)(usize)at; // 0: a write to address 0
+    *p = 1;
+    return 0;
+}
+struct Pos { x: int; y: int; }
+struct Row { at: int[2]; }
+def N = 3;
+let row: int[N] = [900, N * 2, 3];
+let grid: int[2][2] = [[1, 2], [900, 4]];
+let spots: Pos[2] = [Pos{x: 1, y: 2}, Pos{x: 900, y: 4}];
+let rows: Row[2] = [Row{at: [1, 2]}, Row{at: [900, 4]}];
+let names: string[2] = ["ab", "v900"];
+let tags: char[2][4] = ["hi", "yo"];
+@reset_on_reload
+let cache: int[2] = [7, 8];
+let kept: int[2] = [100, 200];
+@link_name("reload_step")
+fn reload_step(_state: void*) {
+    static let own: int[2] = [900, 6];
+    @thread_local static let mine: int[2] = [3, 4];
+    row[0] = row[0] + 1;
+    row[2] = row[2] + 1;
+    grid[1][0] = grid[1][0] + 1;
+    spots[1].x = spots[1].x + 1;
+    rows[1].at[0] = rows[1].at[0] + 1;
+    names[0] = "zz";
+    tags[1][0] = 'g';
+    cache[1] = cache[1] + 1;
+    kept[1] = kept[1] + 1;
+    own[0] = own[0] + 1;
+    mine[1] = mine[1] + 1;
+    println(f"version 5: row {row[0]} {row[1]} {row[2]} grid {grid[0][1]} {grid[1][0]} spots {spots[1].x} rows {rows[1].at[0]}");
+    println(f"names {names[0]} {names[1]} tags {tags[1][0]}{tags[1][1]} cache {cache[1]} kept {kept[1]} own {own[0]} mine {mine[1]}");
+}

@@ -1,0 +1,25 @@
+// Arrays whose type changes: with another length, the elements both have are kept (plain); with
+// another numeric type of element, they are converted (wider, own); with a field of the element
+// renamed, it keeps its value (spots). An element added to or taken from the initial value is an
+// edit of it: the array starts from it again (listed). A crash undoes all that.
+import "std/io.zc"
+fn crash(at: int) -> int {
+    let p = (int*)(usize)at; // 0: a write to address 0
+    *p = 1;
+    return 0;
+}
+struct Pos { at: int; y: int; }
+let plain: int[4];
+let listed: int[4] = [5, 2, 3, 4];
+let wider: i64[2] = [1, 2];
+let spots: Pos[2] = [Pos{at: 1, y: 2}, Pos{at: 3, y: 4}];
+@link_name("reload_step")
+fn reload_step(_state: void*) {
+    static let own: i64[2][2] = [[1, 2], [3, 4]];
+    plain[2] = plain[2] + 1;
+    listed[0] = listed[0] + 1;
+    wider[1] = wider[1] + 1;
+    spots[1].at = spots[1].at + 1;
+    own[1][0] = own[1][0] + 1;
+    println(f"version 4: plain {plain[2]} {plain[3]} listed {listed[0]} {listed[3]} wider {wider[1]} spots {spots[1].at} own {own[1][0]}");
+}

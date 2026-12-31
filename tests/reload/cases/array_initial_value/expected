@@ -1,0 +1,27 @@
+--- step 1
+version 1: row 6 6 4 grid 2 6 spots 6 rows 6
+names zz v5 tags go cache 9 kept 201 own 6 mine 5
+--- step 2
+reload: back to their initial values: cache (@reset_on_reload)
+other code
+version 2: row 7 6 5 grid 2 7 spots 7 rows 7
+names zz v5 tags go cache 9 kept 202 own 7 mine 6
+--- step 3
+reload: back to their initial values: row (initial value edited: {5, (3 * 2), 3} to {50, (3 * 2), 3}), grid (initial value edited: {{1, 2}, {5, 4}} to {{1, 2}, {50, 4}}), spots (initial value edited: {(struct Pos){.x = 1, .y = 2}, (struct Pos){.x = 5, .y = 4}} to {(struct Pos){.x = 1, .y = 2}, (struct Pos){.x = 50, .y = 4}}), rows (initial value edited: {(struct Row){.at = {1, 2}}, (struct Row){.at = {5, 4}}} to {(struct Row){.at = {1, 2}}, (struct Row){.at = {50, 4}}}), names (initial value edited: {"ab", "v5"} to {"ab", "v50"}), cache (@reset_on_reload), _zs_reload_step_own (initial value edited: {5, 6} to {50, 6})
+version 3: row 51 6 4 grid 2 51 spots 51 rows 51
+names zz v50 tags go cache 9 kept 203 own 51 mine 7
+--- step 4
+reload: back to their initial values: row (initial value edited: {50, (3 * 2), 3} to {900, (3 * 2), 3}), grid (initial value edited: {{1, 2}, {50, 4}} to {{1, 2}, {900, 4}}), spots (initial value edited: {(struct Pos){.x = 1, .y = 2}, (struct Pos){.x = 50, .y = 4}} to {(struct Pos){.x = 1, .y = 2}, (struct Pos){.x = 900, .y = 4}}), rows (initial value edited: {(struct Row){.at = {1, 2}}, (struct Row){.at = {50, 4}}} to {(struct Row){.at = {1, 2}}, (struct Row){.at = {900, 4}}}), names (initial value edited: {"ab", "v50"} to {"ab", "v900"}), cache (@reset_on_reload), _zs_reload_step_own (initial value edited: {50, 6} to {900, 6})
+version 4: row 901 6 4 grid 2 901 spots 901 rows 901
+names zz v900 tags go cache 9 kept 204 own 901 mine 8
+(crashed)
+version 3: row 52 6 5 grid 2 52 spots 52 rows 52
+names zz v50 tags go cache 10 kept 205 own 52 mine 9
+--- step 5
+reload: back to their initial values: row (initial value edited: {50, (3 * 2), 3} to {900, (3 * 2), 3}), grid (initial value edited: {{1, 2}, {50, 4}} to {{1, 2}, {900, 4}}), spots (initial value edited: {(struct Pos){.x = 1, .y = 2}, (struct Pos){.x = 50, .y = 4}} to {(struct Pos){.x = 1, .y = 2}, (struct Pos){.x = 900, .y = 4}}), rows (initial value edited: {(struct Row){.at = {1, 2}}, (struct Row){.at = {50, 4}}} to {(struct Row){.at = {1, 2}}, (struct Row){.at = {900, 4}}}), names (initial value edited: {"ab", "v50"} to {"ab", "v900"}), cache (@reset_on_reload), _zs_reload_step_own (initial value edited: {50, 6} to {900, 6})
+version 5: row 901 6 4 grid 2 901 spots 901 rows 901
+names zz v900 tags go cache 9 kept 206 own 901 mine 10
+--- step 6
+reload: back to their initial values: cache (@reset_on_reload)
+version 6: row 902 6 5 grid 2 902 spots 902 rows 902
+names zz v900 tags go cache 9 kept 207 own 902 mine 11

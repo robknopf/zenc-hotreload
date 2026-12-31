@@ -1119,7 +1119,7 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
         snprintf(init_name, sizeof(init_name), "_zc_mf_init_%s", variable_c_name(g));
         emit_var_decl_type(ctx, type, init_name);
         EMIT(ctx, " = ");
-        codegen_expression(ctx, g->var_decl.init_expr);
+        emit_initializer(ctx, g->var_decl.init_expr);
         EMIT(ctx, ";\n");
         if (g->cfg_condition)
         {
@@ -1142,7 +1142,7 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
         EMIT(ctx, "static const ");
         emit_var_decl_type(ctx, st->type, init_name);
         EMIT(ctx, " = ");
-        codegen_expression(ctx, st->decl->var_decl.init_expr);
+        emit_initializer(ctx, st->decl->var_decl.init_expr);
         EMIT(ctx, ";\n");
         if (st->cfg)
         {
@@ -1169,7 +1169,7 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
         EMIT(ctx, ", sizeof(%s), (void *)&%s, ", g_name, g_name);
         if (g->var_decl.init_expr)
         {
-            char *text = format_expression_as_c(ctx, g->var_decl.init_expr);
+            char *text = format_initializer_as_c(ctx, g->var_decl.init_expr);
             emit_manifest_string(ctx, text ? text : "?");
             zfree(text);
             EMIT(ctx, ", &_zc_mf_init_%s", g_name);
@@ -1202,7 +1202,7 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
         EMIT(ctx, ", sizeof(%s), (void *)&%s, ", st->c_name, st->c_name);
         if (st->decl->var_decl.init_expr)
         {
-            char *text = format_expression_as_c(ctx, st->decl->var_decl.init_expr);
+            char *text = format_initializer_as_c(ctx, st->decl->var_decl.init_expr);
             emit_manifest_string(ctx, text ? text : "?");
             zfree(text);
             EMIT(ctx, ", &_zc_mf_init_%s", st->c_name);

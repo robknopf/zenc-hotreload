@@ -418,7 +418,7 @@ int emit_reload_tls(ParserContext *ctx, ASTNode *node)
     if (node->var_decl.init_expr)
     {
         EMIT(ctx, "static const %s _zt_i_%d = ", tname, id);
-        codegen_expression(ctx, node->var_decl.init_expr);
+        emit_initializer(ctx, node->var_decl.init_expr);
         EMIT(ctx, "; ");
         snprintf(init_ref, sizeof(init_ref), "&_zt_i_%d", id);
         init = init_ref;
@@ -557,7 +557,7 @@ void emit_reload_statics(ParserContext *ctx)
         if (s->decl->var_decl.init_expr)
         {
             EMIT(ctx, " = ");
-            codegen_expression(ctx, s->decl->var_decl.init_expr);
+            emit_initializer(ctx, s->decl->var_decl.init_expr);
         }
         EMIT(ctx, ";\n#else\nextern ");
         emit_var_decl_type(ctx, s->type, s->c_name);

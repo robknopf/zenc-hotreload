@@ -20,4 +20,10 @@ struct ASTNode;
  */
 char *format_expression_as_c(struct ParserContext *ctx, struct ASTNode *node);
 
+/**
+ * @brief The same for a value that initializes a declaration (emit_initializer): an array
+ * literal is a brace list there, without the array's type.
+ */
+char *format_initializer_as_c(struct ParserContext *ctx, struct ASTNode *node);
+
 #endif
