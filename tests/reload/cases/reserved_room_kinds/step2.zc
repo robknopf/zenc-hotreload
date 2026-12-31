@@ -1,0 +1,32 @@
+// Reserved room and names that are C keywords; a generic struct, each of whose instances has
+// its own room; and a field aligned more than the room.
+import "std/io.zc"
+import "std/mem.zc"
+@align(16) struct Wide { a: i64; b: i64; }
+@reserve_for_reload
+struct Cpu { register: int; auto: int; switch: int; }
+@reserve_for_reload
+struct Slot<T> { value: T; used: bool; }
+@reserve_for_reload(48)
+struct Big { wide: Wide; n: int; more: Wide; }
+struct State { cpu: Cpu*; ints: Slot<int>*; longs: Slot<i64>*; big: Big*; at: [usize; 4]; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.cpu == NULL {
+        state.cpu = alloc<Cpu>();
+        *state.cpu = Cpu{register: 1, auto: 2};
+        state.ints = alloc<Slot<int>>();
+        state.ints.value = 3;
+        state.longs = alloc<Slot<i64>>();
+        state.longs.value = 4;
+        state.big = alloc<Big>();
+        state.big.n = 5;
+        state.at[0] = (usize)state.cpu;
+        state.at[1] = (usize)state.ints;
+        state.at[2] = (usize)state.longs;
+        state.at[3] = (usize)state.big;
+    }
+    let same = state.at[0] == (usize)state.cpu && state.at[1] == (usize)state.ints &&
+               state.at[2] == (usize)state.longs && state.at[3] == (usize)state.big;
+    println(f"{state.cpu.register} {state.ints.value} {state.longs.value} {state.big.n}, same objects: {same}, {state.cpu.auto}, new {state.cpu.switch} {state.ints.used} {state.longs.used} {state.big.more.b}");
+}

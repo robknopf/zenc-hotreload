@@ -1,0 +1,49 @@
+--- step 1
+hurt, version 1
+left 9, by a hidden pointer 9 20 31 500 70
+every object where it was: 1
+hp 20 31 40 60 70 500 90 exit 2
+seen 80 8
+--- step 2
+reload: changes in version 2:
+reload:   Foe: gold added in reserved room (28 of 32 bytes left)
+reload: function pointers in the state: state.hurt now calls the new hurt
+Foe changed: no
+Room changed: no
+Seen changed: no
+State changed: no
+hurt, version 2
+left 8, by a hidden pointer 8 20 31 500 70
+every object where it was: 1
+hp 20 31 40 60 70 500 90 exit 2
+seen 80 8 gold 0
+gold 0 0 0 0 0 0 0
+--- step 3
+reload: changes in version 3:
+reload:   Foe: armor, tag added in reserved room (19 of 32 bytes left)
+reload:   added: Armor
+reload: function pointers in the state: state.hurt now calls the new hurt
+Foe changed: no
+Room changed: no
+Seen changed: no
+State changed: no
+hurt, version 3
+left 7, by a hidden pointer 7 20 31 500 70
+every object where it was: 1
+hp 20 31 40 60 70 500 90 exit 2
+seen 80 8 gold 0 tag 0
+gold 7 0 0 0 0 0 0
+armor 0 0 tag 0
+--- step 4
+reload: function pointers in the state: state.hurt now calls the new hurt
+Foe changed: no
+Room changed: no
+Seen changed: no
+State changed: no
+hurt, version 4
+left 6, by a hidden pointer 6 20 31 500 70
+every object where it was: 1
+hp 20 31 40 60 70 500 90 exit 2
+seen 80 8 gold 0 tag 0
+gold 14 0 0 0 0 0 0
+armor 0 0 tag 0

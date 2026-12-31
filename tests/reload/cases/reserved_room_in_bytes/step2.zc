@@ -1,0 +1,22 @@
+// A program's own arena of bytes from std/mem.zc, used again: the Foe the state points to in it
+// has what was there before in its reserved room, so a version that adds a field isn't loaded
+// (2). Version 3 leaves Foe alone and adds one to Spark, whose room is nearly full then.
+import "std/io.zc"
+import "std/mem.zc"
+include <string.h>
+@reserve_for_reload
+struct Foe { hp: int; gold: int; }
+@reserve_for_reload(8)
+struct Spark { heat: int; }
+struct State { bytes: u8*; foe: Foe*; spark: Spark; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.bytes == NULL {
+        state.bytes = alloc_n<u8>(256);
+        memset(state.bytes, 0x55, 256);
+        state.foe = (Foe*)state.bytes;
+        state.foe.hp = 10;
+        state.spark.heat = 3;
+    }
+    println(f"version 2: hp {state.foe.hp} heat {state.spark.heat} gold {state.foe.gold}");
+}

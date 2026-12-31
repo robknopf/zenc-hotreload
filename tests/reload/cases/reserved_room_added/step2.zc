@@ -1,0 +1,63 @@
+// A field added to a struct with reserved room (@reserve_for_reload): every object stays where
+// it is, wherever it is held (std/mem.zc's memory, an array, a Vec, a Map, a global, the host's
+// block, another struct, an enum's payload, a closure), so pointers the Reloader can't see
+// (kept here as numbers) stay good, a callback taking the struct follows its function, and the
+// new field is zero. Version 3 adds two more, one of a new type; version 4 changes nothing.
+import "std/io.zc"
+import "std/mem.zc"
+import "std/vec.zc"
+import "std/map.zc"
+
+@reserve_for_reload(32)
+struct Foe { gold: int; hp: int; mp: i64; }
+struct Room { door: int; keeper: Foe; crowd: [Foe; 2]; exit: int; }
+enum Seen { None, One(Foe) }
+struct State {
+    started: bool; foe: Foe*; many: Foe*; vec: Vec<Foe>; map: Map<Foe>; room: Room; seen: Seen;
+    hurt: fn*(Foe*) -> int; look: fn() -> int; at: [usize; 8];
+}
+let boss = Foe{hp: 500, mp: 50};
+fn made(hp: int) -> Foe { return Foe{hp: hp, mp: hp / 10}; }
+fn hurt(f: Foe*) -> int { println("hurt, version 2"); f.hp = f.hp - 1; return f.hp; }
+fn hp_at(at: usize) -> int { return *(int*)at; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if !state.started {
+        state.started = true;
+        state.foe = alloc<Foe>();
+        *state.foe = made(10);
+        state.many = alloc_n<Foe>(3);
+        state.many[2] = made(20);
+        state.vec = Vec<Foe>::new();
+        state.vec.push(made(30));
+        state.vec.push(made(31));
+        state.map = Map<Foe>::new();
+        state.map.put("a", made(40));
+        state.room = Room{door: 1, keeper: made(60), exit: 2};
+        state.room.crowd[1] = made(70);
+        state.seen = Seen::One(made(80));
+        state.hurt = hurt;
+        let caught = made(90);
+        state.look = fn() -> int { return caught.hp; };
+        state.at[0] = (usize)state.foe;
+        state.at[1] = (usize)&state.many[2];
+        state.at[2] = (usize)&state.vec.data[1];
+        state.at[3] = (usize)state.map.vals;
+        state.at[4] = (usize)&boss;
+        state.at[5] = (usize)&state.room.crowd[1];
+    }
+    let left = state.hurt(state.foe);
+    let same = state.at[0] == (usize)state.foe && state.at[1] == (usize)&state.many[2] &&
+               state.at[2] == (usize)&state.vec.data[1] && state.at[3] == (usize)state.map.vals &&
+               state.at[4] == (usize)&boss && state.at[5] == (usize)&state.room.crowd[1];
+    println(f"left {left}, by a hidden pointer {hp_at(state.at[0])} {hp_at(state.at[1])} {hp_at(state.at[2])} {hp_at(state.at[4])} {hp_at(state.at[5])}");
+    println(f"every object where it was: {same}");
+    let a = state.map.get("a").unwrap();
+    println(f"hp {state.many[2].hp} {state.vec.data[1].hp} {a.hp} {state.room.keeper.hp} {state.room.crowd[1].hp} {boss.hp} {state.look()} exit {state.room.exit}");
+    match state.seen {
+        Seen::One(f) => { println(f"seen {f.hp} {f.mp} gold {f.gold}"); },
+        Seen::None => { println("none"); }
+    }
+    println(f"gold {state.foe.gold} {state.many[2].gold} {state.vec.data[1].gold} {a.gold} {state.room.keeper.gold} {state.room.crowd[1].gold} {boss.gold}");
+    state.foe.gold = state.foe.gold + 7;
+}

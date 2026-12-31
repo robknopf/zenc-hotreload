@@ -1,0 +1,27 @@
+// What a struct with reserved room (16 bytes) does when it is full: a field that doesn't fit moves
+// the objects, as for any struct, to a layout with all the room free again (version 4), where
+// the next one stays in place (5). A field of a struct type that takes all that is left fits
+// too (6); one that is a byte too many doesn't (7).
+import "std/io.zc"
+import "std/mem.zc"
+struct Eight { x: int; y: int; }
+@reserve_for_reload(16)
+struct Foe { hp: int; mp: i64; a: int; b: i64; c: u8; d: i64; }
+struct State { started: bool; foe: Foe*; at: usize; hit: fn*(Foe*) -> int; }
+
+fn hit(f: Foe*) -> int { return 5; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if !state.started {
+        state.started = true;
+        state.foe = alloc<Foe>();
+        *state.foe = Foe{hp: 10, mp: 1};
+        state.at = (usize)state.foe;
+        state.hit = hit;
+    }
+    let same = state.at == (usize)state.foe;
+    let f = state.foe;
+    f.hp = f.hp + 1;
+    println(f"hp {f.hp}, by a hidden pointer {*(int*)state.at}, same object: {same}, hit of version {state.hit(f)}, a {f.a}, b {f.b}, c {f.c}, d {f.d}");
+    f.d = 4;
+}

@@ -1,0 +1,12 @@
+--- step 1
+version 1: hp 10 heat 3
+--- step 2
+(build failed, running the previous module)
+version 1: hp 10 heat 3
+--- step 3
+reload: changes in version 2:
+reload:   Spark: on added in reserved room (7 of 8 bytes left)
+reload:   Spark: 7 of 8 bytes of reserved room left; when it's full, adding a field moves every Spark
+Foe changed: no
+Spark changed: no
+version 3: hp 10 heat 3 on 0

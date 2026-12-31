@@ -1,0 +1,32 @@
+--- step 1
+Foe: size 48 align 8
+  hp: int32_t at 0
+  mp: int64_t at 8
+hp 11, by a hidden pointer 11, same object: 1, gold at none, hit of version 1
+--- step 2
+(build failed, running the previous module)
+hp 12, by a hidden pointer 12, same object: 1, gold at none, hit of version 1
+--- step 3
+Foe: size 48 align 8
+  hp: int32_t at 0
+  mp: int64_t at 8
+  gold: int32_t at 16
+reload: changes in version 2:
+reload:   Foe: gold added in reserved room (28 of 32 bytes left)
+reload: function pointers in the state: state.hit now calls the new hit
+Foe changed: no
+hp 13, by a hidden pointer 13, same object: 1, gold at 16, hit of version 3, gold 0
+--- step 4
+(build failed, running the previous module)
+hp 14, by a hidden pointer 14, same object: 1, gold at 16, hit of version 3, gold 7
+--- step 5
+Foe: size 48 align 8
+  hp: int32_t at 0
+  mp: int64_t at 8
+  gold: int32_t at 16
+  silver: int32_t at 20
+reload: changes in version 3:
+reload:   Foe: silver added in reserved room (24 of 32 bytes left)
+reload: function pointers in the state: state.hit now calls the new hit
+Foe changed: no
+hp 15, by a hidden pointer 15, same object: 1, gold at 16, hit of version 5, gold 7, silver 0

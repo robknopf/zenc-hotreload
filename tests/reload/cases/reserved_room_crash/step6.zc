@@ -1,0 +1,31 @@
+// A version that added a field, wrote it, and crashed: the version before runs again on the same
+// objects, which stayed where they were, so what it did to them is kept. What it had in the
+// reserved room is used up: the field added again (3) goes after it, and is zero, not what the
+// crashed version wrote. The same with a version that doesn't fit and crashes (4), whose
+// objects had moved: they are back, and the next one (5) finds the room as it was. A callback the
+// crashed version set runs the same function of the version before, if it had removed a field (7)
+// too.
+import "std/io.zc"
+import "std/mem.zc"
+@reserve_for_reload
+struct Foe { hp: int; mp: i64; gold: int; silver: int; }
+struct State { started: bool; foe: Foe*; at: usize; hit: fn*(Foe*) -> int; }
+
+fn other(f: Foe*) -> int { return 106; }
+fn last(f: Foe*) -> int { return 206; }
+fn hit(f: Foe*) -> int { return 6; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if !state.started {
+        state.started = true;
+        state.foe = alloc<Foe>();
+        *state.foe = Foe{hp: 10, mp: 1};
+        state.at = (usize)state.foe;
+        state.hit = hit;
+    }
+    let same = state.at == (usize)state.foe;
+    let f = state.foe;
+    f.hp = f.hp + 1;
+    println(f"hp {f.hp}, by a hidden pointer {*(int*)state.at}, same object: {same}, hit of version {state.hit(f)}, gold {f.gold}, silver {f.silver}");
+    f.gold = 8;
+}

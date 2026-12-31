@@ -1,0 +1,19 @@
+// A small struct with reserved room passed by value goes in registers, chosen by its fields'
+// types: with a field added, in others. A callback that takes one by value then stays on its
+// old code, as for any change; one that takes a pointer to it follows.
+import "std/io.zc"
+@reserve_for_reload(8)
+struct Hit { hp: int; }
+struct State { started: bool; hit: Hit; by_value: fn*(Hit) -> int; by_pointer: fn*(Hit*) -> int; }
+fn by_value(h: Hit) -> int { return h.hp * 10 + 1; }
+fn by_pointer(h: Hit*) -> int { return h.hp * 10 + 1; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if !state.started {
+        state.started = true;
+        state.hit.hp = 5;
+        state.by_value = by_value;
+        state.by_pointer = by_pointer;
+    }
+    println(f"by value {state.by_value(state.hit)}, by pointer {state.by_pointer(&state.hit)}");
+}

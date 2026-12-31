@@ -1,0 +1,27 @@
+--- step 1
+version 1: hp 2 3 5, same object: 1
+--- step 2
+(build failed, running the previous module)
+version 1: hp 2 3 5, same object: 1
+--- step 3
+reload: changes in version 2:
+reload:   Foe: mp renamed to mana
+Foe changed: no
+from malloc: 1
+version 3: hp 2 3 5, same object: 1
+--- step 4
+reload: changes in version 3:
+reload:   Foe: gold added in reserved room (28 of 32 bytes left)
+Foe changed: no
+version 4: hp 2 3 5, same object: 1, gold 0 0
+--- step 5
+reload: changes in version 4:
+reload:   Foe: size 40 -> 48 bytes, silver added at byte 12
+reload:   Foe: the reserved room of one isn't zero (C code wrote it?), so every Foe moves
+reload:   State: size 88 -> 96 bytes, own resized from 40 to 48 bytes, at moved from byte 80 to 88
+reload:   globals: boss's type Foe changed
+reload: moved the globals: boss.silver added
+reload: moved the state (State) to the new layout: own.silver added
+reload: moved the heap: 1 block to the new layout, 1 pointer to it, keeping 40 bytes of old blocks (40 bytes in all): state.mine->silver added
+Foe changed: yes
+version 5: hp 2 3 5, same object: 0, silver 0 0

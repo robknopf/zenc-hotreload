@@ -1,0 +1,32 @@
+// Globals of a struct with reserved room: a field added to it starts at its initial value (a
+// function's static local too), the others keep what they hold, and the global stays where it is. A global whose own initial
+// value is edited (chief, version 3) goes back to it, in place.
+import "std/io.zc"
+@reserve_for_reload
+struct Foe { hp: int; }
+struct Pair { left: Foe; right: Foe; }
+let boss = Foe{hp: 100};
+let chief = Foe{hp: 200};
+let pair = Pair{left: Foe{hp: 1}, right: Foe{hp: 100}};
+let none: Foe;
+struct State { started: bool; at: [usize; 3]; }
+fn count() -> int {
+    static let mine = Foe{hp: 100};
+    mine.hp = mine.hp + 1;
+    return mine.hp;
+}
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if !state.started {
+        state.started = true;
+        state.at[0] = (usize)&boss;
+        state.at[1] = (usize)&chief;
+        state.at[2] = (usize)&pair;
+    }
+    boss.hp = boss.hp + 1;
+    chief.hp = chief.hp + 1;
+    pair.right.hp = pair.right.hp + 1;
+    none.hp = none.hp + 1;
+    let same = state.at[0] == (usize)&boss && state.at[1] == (usize)&chief && state.at[2] == (usize)&pair;
+    println(f"hp {boss.hp} {chief.hp} {pair.left.hp} {pair.right.hp} {none.hp} {count()}, where they were: {same}");
+}

@@ -1,0 +1,179 @@
+// The reload tests' check of reserved room (@reserve_for_reload) from the host's side, on
+// std/reload.zc.
+//
+// Usage: room_host ZC WORK_DIR
+//
+// C code of the host keeps a pointer to a Foe the module allocated (alloc<Foe>), as a library
+// does with a user's pointer, and reads its hp through it. The Reloader can't know of that
+// pointer. A field added to Foe goes in its reserved room, so the pointer stays good, while the
+// module goes on changing the same Foe. (Without the room the Foe is moved, and C reads the hp of
+// the reload: checked too, so that the test shows the difference.) The file that tells zc the
+// layout running is gone after each build, one that fails included. And a type with reserved room
+// that the host defines too isn't loaded. Prints "ok" lines; on a wrong answer, prints "FAIL" and
+// exits 1. The runner's WORK_DIR has a space in its name.
+
+import "std/reload.zc"
+import "std/io.zc"
+
+include <stdio.h>
+include <stdlib.h>
+include <string.h>
+include <dirent.h>
+include <unistd.h>
+
+raw {
+    static const int *kept_hp;
+
+    // For the module: the hp of the Foe it wants kept.
+    void room_keep(const int *hp) { kept_hp = hp; }
+
+    static int kept_is(const void *foe) { return kept_hp == foe; }
+    static int kept_value(void) { return *kept_hp; }
+
+    static void put(const char *path, const char *text)
+    {
+        usleep(20000); // so each write has a newer modification time than the last
+        FILE *f = fopen(path, "w");
+        if (!f) { fprintf(stderr, "room_host: can't write %s\n", path); exit(2); }
+        fputs(text, f);
+        fclose(f);
+    }
+
+    // A module whose Foe has `fields`, with `attribute` before it; `more` goes in its hurt().
+    static void module_src(char *out, size_t n, const char *attribute, const char *fields, const char *more)
+    {
+        snprintf(out, n,
+                 "import \"std/mem.zc\"\n"
+                 "extern fn room_keep(hp: const int*);\n"
+                 "%s struct Foe { %s }\n"
+                 "let foe: Foe*;\n"
+                 "@link_name(\"room_foe\")\nfn room_foe() -> void* {\n"
+                 "    if foe == NULL { foe = alloc<Foe>(); foe.hp = 10; room_keep(&foe.hp); }\n"
+                 "    return (void*)foe;\n}\n"
+                 "@link_name(\"room_hurt\")\nfn room_hurt() -> int {\n"
+                 "    foe.hp = foe.hp - 1; %s\n    return foe.hp;\n}\n",
+                 attribute, fields, more);
+    }
+
+    // How many files in `dir` have a name with ".layout" in it.
+    static int layout_files(const char *dir)
+    {
+        int n = 0;
+        DIR *d = opendir(dir);
+        for (struct dirent *e; d && (e = readdir(d));) n += strstr(e->d_name, ".layout") != NULL;
+        if (d) closedir(d);
+        return d ? n : -1;
+    }
+}
+extern fn kept_is(foe: const void*) -> int;
+extern fn kept_value() -> int;
+extern fn put(path: const char*, text: const char*);
+extern fn module_src(out: char*, n: usize, attribute: const char*, fields: const char*, more: const char*);
+extern fn layout_files(dir: const char*) -> int;
+
+// The host's copy of a type the last module has too.
+struct Shared { a: int; }
+
+fn check(what: const char*, ok: bool) {
+    if !ok {
+        println(f"FAIL {what}");
+        exit(1);
+    }
+    println(f"ok {what}");
+}
+
+fn main(argc: int, argv: char**) -> int {
+    if argc < 3 {
+        fprintf(stderr, "usage: room_host ZC WORK_DIR\n");
+        return 2;
+    }
+    setvbuf(stdout, NULL, _IONBF, 0);
+    let main_zc: char[4096];
+    let c_file: char[4096];
+    let src: char[2048];
+    snprintf(main_zc, 4096, "%s/main.zc", argv[2]);
+    snprintf(c_file, 4096, "%s/module.c", argv[2]);
+    let foe: fn*() -> void*;
+    let hurt: fn*() -> int;
+
+    let room = "@reserve_for_reload";
+    module_src(src, 2048, room, "hp: int; mp: i64;", "");
+    put(main_zc, src);
+    let code = Reloader::new(main_zc, c_file);
+    code.set_zc(argv[1]);
+    code.verbose(false);
+    check("the first version loads", code.build());
+    foe = code.symbol("room_foe");
+    let at = foe();
+    check("C keeps the module's Foe", kept_is(at) != 0 && kept_value() == 10);
+
+    module_src(src, 2048, room, "gold: int; hp: int; mp: i64;", "foe.gold = foe.gold + 5;");
+    put(main_zc, src);
+    check("gold added: loads", code.build() && code.version() == 2);
+    foe = code.symbol("room_foe");
+    hurt = code.symbol("room_hurt");
+    check("the Foe is where it was", foe() == at && kept_is(foe()) != 0);
+    check("and C sees its hp now", hurt() == 9 && kept_value() == 9);
+    check("the layout file is gone", layout_files(argv[2]) == 0);
+
+    module_src(src, 2048, room, "gold: int; hp: int; mp: i64; tag: u8;", "this is not Zen C");
+    put(main_zc, src);
+    check("a version that doesn't build", !code.build());
+    check("leaves no layout file either", layout_files(argv[2]) == 0);
+
+    module_src(src, 2048, room, "gold: int; hp: int; mp: i64; tag: u8;", "foe.tag = 1;");
+    put(main_zc, src);
+    check("another field: loads", code.build() && code.version() == 3);
+    foe = code.symbol("room_foe");
+    hurt = code.symbol("room_hurt");
+    check("the same Foe still, which C reads", foe() == at && hurt() == 8 && kept_value() == 8);
+
+    // One of a type the host defines, without the room.
+    put(main_zc, "@reserve_for_reload struct Shared { a: int; }\nlet s: Shared;\n");
+    check("a type with room that the host defines isn't loaded", !code.build() && code.refused() == 1);
+    code.free();
+
+    // A zc that doesn't keep to the layout it is told (here, told another file, that isn't there):
+    // it puts the field between hp and the room, in padding, whose bytes may hold anything. The
+    // Reloader goes by where the field is, so the Foe is moved.
+    module_src(src, 2048, room, "mp: i64; hp: int;", "");
+    put(main_zc, src);
+    let other = Reloader::new(main_zc, c_file);
+    other.set_zc(argv[1]);
+    other.set_zc_flags("--layout not-there ");
+    other.verbose(false);
+    check("another layout: loads", other.build());
+    foe = other.symbol("room_foe");
+    at = foe();
+    module_src(src, 2048, room, "mp: i64; hp: int; gold: int;", "");
+    put(main_zc, src);
+    check("gold added in padding: loads", other.build());
+    foe = other.symbol("room_foe");
+    check("the Foe moved", foe() != at && other.type_changed("Foe"));
+    at = foe();
+    module_src(src, 2048, room, "mp: i64; gold: int; hp: int;", "");
+    put(main_zc, src);
+    check("fields reordered: loads", other.build());
+    foe = other.symbol("room_foe");
+    hurt = other.symbol("room_hurt");
+    check("the Foe moved, as they are elsewhere", foe() != at && hurt() == 9);
+    other.free();
+
+    // Without the attribute, the same edit moves the Foe, and C is left with the old one.
+    module_src(src, 2048, "", "hp: int; mp: i64;", "");
+    put(main_zc, src);
+    let plain = Reloader::new(main_zc, c_file);
+    plain.set_zc(argv[1]);
+    plain.verbose(false);
+    check("without the room: loads", plain.build());
+    foe = plain.symbol("room_foe");
+    at = foe();
+    module_src(src, 2048, "", "gold: int; hp: int; mp: i64;", "");
+    put(main_zc, src);
+    check("gold added: loads", plain.build());
+    foe = plain.symbol("room_foe");
+    hurt = plain.symbol("room_hurt");
+    check("the Foe moved, and C has the old one", foe() != at && hurt() == 9 && kept_value() == 10);
+    plain.free();
+    return 0;
+}

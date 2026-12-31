@@ -300,6 +300,36 @@ raw {
     typedef struct { unsigned format; const char *zc_version; unsigned ntypes; const ZcMfType *types; unsigned nglobals; const ZcMfGlobal *globals; unsigned nfuncs; const ZcMfFunc *funcs; } ZcManifest;
     typedef struct { const char *c_name; const char *key; const char *sig; unsigned long long hash; } ZcMfLambda;
     #endif
+    // A struct's reserved room (@reserve_for_reload), returned by `_zc_manifest_rooms()`, which
+    // only a module with such a struct has, and no zc before these had: where it is, its bytes,
+    // where what is in it ends (fields and gaps, from its start), and whether the struct is laid
+    // out as --layout says.
+    #ifndef ZC_MANIFEST_ROOM
+    #define ZC_MANIFEST_ROOM
+    typedef struct { const char *c_name; unsigned offset; unsigned size; unsigned used; unsigned as_running; } ZcMfRoom;
+    #endif
+
+    // The reserved room of a struct in a version, and what the Reloader knows of it that the
+    // version doesn't: see "Reserved room".
+    typedef struct
+    {
+        char *c_name;
+        ZcMfRoom at;        // as the version has it
+        unsigned from, end; // the bytes no version used since the objects were last moved: a
+                            // field added there finds them zero (offsets in the struct)
+        struct ZrGap { unsigned offset, size; } *gaps; // where fields were removed
+        unsigned ngaps;
+        int why;            // ZR_ROOM_...: why it isn't laid out as the version before
+        unsigned was_left;  // then: the bytes that were left
+    } ZrRoom;
+
+    // A version's manifest, copied (zr_mf_copy), with its rooms.
+    typedef struct
+    {
+        ZcManifest m; // (first: a ZcManifest * that zr_mf_copy returned is one to this)
+        ZrRoom *rooms;
+        unsigned nrooms;
+    } ZrMf;
 
     typedef struct
     {
@@ -392,6 +422,8 @@ raw {
         struct ZrReset { void *addr; void *was; size_t size; } *resets;
         unsigned nresets;
         unsigned nfwd_before;        // r->nfwd then: later entries are the replaced version's
+        int undoing;                 // in zr_roll_back, going from the version that crashed to
+                                     // the one before: types_prev is the newer
         int broken;                  // crashed with nothing to go back to: calls are skipped
         int crashes;
         struct ZrStubs { unsigned char *page; size_t used, size; } *stubs; // far jumps
@@ -2395,7 +2427,14 @@ raw {
         free((void *)m->funcs);
         free((void *)m->types);
         free((void *)m->zc_version);
-        free(m);
+        ZrMf *all = (ZrMf *)m;
+        for (unsigned i = 0; i < all->nrooms; i++)
+        {
+            free(all->rooms[i].c_name);
+            free(all->rooms[i].gaps);
+        }
+        free(all->rooms);
+        free(all);
     }
 
     // A copy of `m` that owns all its memory, or NULL (no manifest, a format this file
@@ -2403,7 +2442,7 @@ raw {
     static ZcManifest *zr_mf_copy(const ZcManifest *m)
     {
         if (!m || m->format < 1 || m->format > 5) return NULL;
-        ZcManifest *c = (ZcManifest *)calloc(1, sizeof(ZcManifest));
+        ZcManifest *c = (ZcManifest *)calloc(1, sizeof(ZrMf));
         ZcMfType *types = (ZcMfType *)calloc(m->ntypes ? m->ntypes : 1, sizeof(ZcMfType));
         if (!c || !types)
         {
@@ -2537,6 +2576,55 @@ raw {
         return 1;
     }
 
+    static const ZcMfField *zr_field_twin(const ZcMfType *from, const ZcMfField *f,
+                                          const ZcMfType *to, unsigned *gone, unsigned *added);
+
+    // The reserved room of the struct `name` in `m` (a copy: zr_mf_copy), or NULL.
+    static ZrRoom *zr_room(const ZcManifest *m, const char *name)
+    {
+        const ZrMf *all = (const ZrMf *)m;
+        for (unsigned i = 0; all && i < all->nrooms; i++)
+            if (!strcmp(all->rooms[i].c_name, name)) return &all->rooms[i];
+        return NULL;
+    }
+
+    // The fields two versions of a struct share have the same type and place in both; how many
+    // `b` adds, in `added`.
+    static int zr_fields_kept(const ZcMfType *a, const ZcMfType *b, unsigned *added)
+    {
+        *added = 0;
+        if (a->kind != 1 || b->kind != 1) return 0;
+        for (unsigned i = 0; i < b->nfields; i++)
+        {
+            const ZcMfField *y = &b->fields[i], *x = zr_field_twin(b, y, a, NULL, NULL);
+            if (y->bits || (x && (x->bits || strcmp(zr_s(x->type), zr_s(y->type)) ||
+                                  x->offset != y->offset || x->size != y->size)))
+                return 0;
+            *added += !x;
+        }
+        return 1;
+    }
+
+    // `b`, a struct in the version `now`, is `a`, the same in `old`, grown in place: the same
+    // size and alignment, every field they share (by name, or renamed) where it was, and every
+    // new one in bytes of the reserved room that no version used. An object of the one is then
+    // one of the other, with zeros in the new fields. Judged by the offsets the C compiler gave
+    // both, whatever zc was asked.
+    static int zr_in_place(const ZcManifest *old, const ZcMfType *a, const ZcMfType *b)
+    {
+        const ZrRoom *room = zr_room(old, a->c_name);
+        unsigned added;
+        if (!room || a->size != b->size || a->align != b->align || !zr_fields_kept(a, b, &added)) return 0;
+        for (unsigned i = 0; i < b->nfields; i++)
+        {
+            const ZcMfField *y = &b->fields[i];
+            if (!zr_field_twin(b, y, a, NULL, NULL) &&
+                (y->offset < room->from || y->offset > room->end || y->size > room->end - y->offset))
+                return 0;
+        }
+        return 1;
+    }
+
     // The type a field or payload holds by value ("Vec2" for "Vec2" or "Vec2[4]"), in
     // `buf`, or NULL for a pointer or function pointer, which holds nothing by value.
     static const char *zr_mf_held(const char *type, char *buf, size_t size)
@@ -2634,19 +2722,22 @@ raw {
         return zr_container(t, buf, size, &elem) ? elem : NULL;
     }
 
-    // `name` changed between the manifests: it is in only one, its description differs,
-    // or a type it holds by value changed (or a Vec's element type). The one it holds is
-    // named in `via`, if given.
+    // `name` changed between the manifests: it is in only one, its description differs (and it
+    // didn't grow in place: zr_in_place), or a type it holds by value changed (or a Vec's element
+    // type). The one it holds is named in `via`, if given.
     static int zr_mf_changed(const ZcManifest *old, const ZcManifest *now, const char *name,
                              int depth, const char **via)
     {
         const ZcMfType *a = zr_mf_find(old, name), *b = zr_mf_find(now, name);
         if (!a && !b) return 0;
-        if (!a || !b || !zr_mf_same(a, b)) return 1;
+        if (!a || !b) return 1;
+        int grown = !zr_mf_same(a, b);
+        if (grown && !zr_in_place(old, a, b)) return 1;
         if (depth > 64) return 0;
         char buf[256];
         for (unsigned i = 0; i < b->nfields + b->nvariants; i++)
         {
+            if (grown && !zr_field_twin(b, &b->fields[i], a, NULL, NULL)) continue; // (a new field)
             const char *t = i < b->nfields ? b->fields[i].type : b->variants[i - b->nfields].payload;
             const char *held = zr_mf_held(t, buf, sizeof(buf));
             const ZcMfType *h = held ? zr_mf_find(now, held) : NULL;
@@ -2664,6 +2755,31 @@ raw {
             return 1;
         }
         return 0;
+    }
+
+    // For zr_mf_grew, below: of a type that didn't change.
+    static int zr_mf_grew_in(const ZcManifest *old, const ZcManifest *now, const char *name, int depth)
+    {
+        const ZcMfType *a = zr_mf_find(old, name), *b = zr_mf_find(now, name);
+        if (!a || !b || depth > 64) return 0;
+        unsigned added = 0;
+        if (!zr_mf_same(a, b) && zr_fields_kept(a, b, &added) && added) return 1;
+        char buf[256];
+        for (unsigned i = 0; i < b->nfields + b->nvariants; i++)
+        {
+            const char *held = zr_mf_held(i < b->nfields ? b->fields[i].type : b->variants[i - b->nfields].payload,
+                                          buf, sizeof(buf));
+            if (held && zr_mf_grew_in(old, now, held, depth + 1)) return 1;
+        }
+        return 0;
+    }
+
+    // `name` didn't change between the manifests (zr_mf_changed), but has a new field in its
+    // reserved room, or holds by value a type that has.
+    static int zr_mf_grew(const ZcManifest *old, const ZcManifest *now, const char *name)
+    {
+        return old && ((const ZrMf *)old)->nrooms && !zr_mf_changed(old, now, name, 0, NULL) &&
+               zr_mf_grew_in(old, now, name, 0);
     }
 
     static const char *zr_mf_kind_name(unsigned kind)
@@ -2800,6 +2916,60 @@ raw {
         fputc('\n', out);
     }
 
+    // A struct grown in place (zr_in_place), on one line, and one more when little room is left.
+    static void zr_mf_report_grown(FILE *out, const ZcMfType *a, const ZcMfType *b, const ZrRoom *room)
+    {
+        const char *name = zr_s(b->zc_name ? b->zc_name : b->c_name);
+        int first = 1;
+        fprintf(out, "reload:   %s", name);
+        for (unsigned j = 0; j < a->nfields; j++)
+        {
+            const char *was = zr_s(a->fields[j].name);
+            const ZcMfField *y = zr_field_twin(a, &a->fields[j], b, NULL, NULL);
+            if (y && strcmp(was, zr_s(y->name))) zr_mf_item(out, &first, "%s renamed to %s", was, zr_s(y->name));
+        }
+        int removed = 0;
+        for (unsigned j = 0; j < a->nfields; j++)
+        {
+            if (zr_field_twin(a, &a->fields[j], b, NULL, NULL)) continue;
+            zr_mf_item(out, &first, "%s", zr_s(a->fields[j].name));
+            removed = 1;
+        }
+        if (removed) fputs(" removed (nothing moves)", out);
+        int added = 0;
+        for (unsigned i = 0; i < b->nfields; i++)
+        {
+            if (zr_field_twin(b, &b->fields[i], a, NULL, NULL)) continue;
+            zr_mf_item(out, &first, "%s", zr_s(b->fields[i].name));
+            added = 1;
+        }
+        unsigned left = room ? room->end - room->from : 0, size = room ? room->at.size : 0;
+        if (added) fprintf(out, " added in reserved room (%u of %u bytes left)", left, size);
+        if (first) fputs(": fields reordered in the source (nothing moves)", out);
+        fputc('\n', out);
+        if (added && !left)
+            fprintf(out, "reload:   %s: no reserved room left: adding another field moves every %s\n", name, name);
+        else if (added && left < 8)
+            fprintf(out, "reload:   %s: %u of %u bytes of reserved room left; when it's full, adding a "
+                    "field moves every %s\n", name, left, size, name);
+    }
+
+    // Why a struct with reserved room isn't laid out as the version before has it (ZrRoom.why).
+    enum { ZR_ROOM_FULL = 1, ZR_ROOM_DIRTY };
+
+    static void zr_mf_report_room(FILE *out, const ZcMfType *b, const ZrRoom *room)
+    {
+        if (!room || !room->why) return;
+        const char *name = zr_s(b->zc_name ? b->zc_name : b->c_name);
+        if (room->why == ZR_ROOM_FULL)
+            fprintf(out, "reload:   %s: what was added doesn't fit in its reserved room (%u of %u bytes "
+                    "left), so every %s moves, to a new layout with all of it free\n",
+                    name, room->was_left, room->at.size, name);
+        else
+            fprintf(out, "reload:   %s: the reserved room of one isn't zero (C code wrote it?), so every "
+                    "%s moves\n", name, name);
+    }
+
     // The type `g` holds by value is in a manifest and changed between the two.
     static int zr_global_type_changed(const ZcManifest *old, const ZcManifest *now,
                                       const ZcMfGlobal *g, const char **type)
@@ -2826,7 +2996,13 @@ raw {
             if (a && !zr_mf_same(a, b))
             {
                 ZR_MF_HEADER();
+                if (!zr_mf_changed(old, now, b->c_name, 0, NULL))
+                {
+                    zr_mf_report_grown(out, a, b, zr_room(now, b->c_name));
+                    continue;
+                }
                 zr_mf_report_type(out, a, b);
+                zr_mf_report_room(out, b, zr_room(now, b->c_name));
             }
         }
         // Types added and removed.
@@ -3284,7 +3460,13 @@ raw {
                 zr_move_note(mv, path, "retyped from %s to %s, not carried", otype, ntype);
                 return;
             }
-            if (!zr_mf_changed(mv->old, mv->now, ntype, 0, NULL))
+            // (One that only grew in place goes field by field too, where that can be done: a
+            // new field keeps what the destination holds, a global's initial value.)
+            char cb[256];
+            const char *ce = NULL;
+            if (!zr_mf_changed(mv->old, mv->now, ntype, 0, NULL) &&
+                (nt->kind == 2 || zr_container(nt, cb, sizeof cb, &ce) ||
+                 !zr_mf_grew(mv->old, mv->now, ntype)))
             {
                 if (!mv->dry) memcpy(dst, src, osize < nsize ? osize : nsize);
                 return;
@@ -3519,6 +3701,8 @@ raw {
         size_t nreached;
         int reported;     // problems written to the refusal message
         int oom;          // something to follow was dropped, for want of memory
+        const char *dirty; // finding objects whose reserved room isn't zero (zr_room_dirty): the
+        int find_dirty;    // type of the first
         const char **checked; // types zr_hp_check_type has looked into
         size_t nchecked;
     };
@@ -3761,6 +3945,19 @@ raw {
         l->type = type;
     }
 
+    // `p` points into the host's block or a global as the running version has them.
+    static int zr_hp_in_roots(const struct ZrHeapPass *hp, const void *p)
+    {
+        const ZrReloader *r = hp->r;
+        uintptr_t at = (uintptr_t)p;
+        if (r->state && at >= (uintptr_t)r->state && at - (uintptr_t)r->state < r->state_size) return 1;
+        const ZcMfGlobal *was = r->store_prev ? r->store_prev : r->store;
+        unsigned nwas = r->store_prev ? r->nstore_prev : r->nstore;
+        for (unsigned i = 0; was && i < nwas; i++)
+            if (at >= (uintptr_t)was[i].addr && at - (uintptr_t)was[i].addr < was[i].size) return 1;
+        return 0;
+    }
+
     // A pointer (at `slot`, to a `pointee`; NULL for a function or unknown): finding, the
     // block it lands in is reached (with `live`, the elements a container holds in it);
     // forwarding, it is pointed at the new block.
@@ -3825,12 +4022,24 @@ raw {
                     zr_hp_problem(hp, path, "points into a %s on the heap, at a part of it the new "
                                   "version doesn't have", B->b.type);
             }
+            else if (want && zr_mf_grew(om, nm, want) && !(B->b.type && zr_mf_grew(om, nm, B->b.type)))
+                zr_hp_problem(hp, path, "points to a %s in memory allocated as %s, so whether its "
+                              "reserved room is zero, for the new field, isn't known", want,
+                              B->b.type ? B->b.type : "bytes");
             return;
         }
         // Not in the table.
         if (!want) return;
         const ZcMfType *t = zr_mf_find(om, want);
         if (!t) return;
+        // A new field is zero in memory from std/mem.zc, and in the globals and the host's block
+        // (zr_added_bytes); in memory from elsewhere its bytes may hold anything.
+        if (zr_mf_find(nm, want) && zr_mf_grew(om, nm, want) && !zr_hp_in_roots(hp, p))
+        {
+            zr_hp_problem(hp, path, "points to a %s that std/mem.zc didn't allocate (alloc<T>), so "
+                          "whether its reserved room is zero, for the new field, isn't known", want);
+            return;
+        }
         if (zr_mf_find(nm, want) && zr_mf_changed(om, nm, want, 0, NULL))
         {
             zr_hp_problem(hp, path, "points to a %s, whose layout changed, that std/mem.zc didn't "
@@ -3904,7 +4113,8 @@ raw {
         const char *p = zr_pointee(type, buf, sizeof buf);
         if (p)
         {
-            if (zr_mf_find(nm, p) && zr_mf_find(om, p) && zr_mf_changed(om, nm, p, 0, NULL))
+            if (zr_mf_find(nm, p) && zr_mf_find(om, p) &&
+                (zr_mf_changed(om, nm, p, 0, NULL) || zr_mf_grew(om, nm, p)))
             {
                 zr_hp_problem(hp, path, "points to a %s, whose layout changed, where the Reloader "
                               "can't follow it", p);
@@ -4012,6 +4222,59 @@ raw {
         }
     }
 
+    // The bytes of each field new in a reserved room, in a value of type `type` (`size` bytes at
+    // `at`) that kept its place: with `write`, set to what `init` has there (a value of that type
+    // in the new layout; NULL: zeros); else, only looked at: the name of the first type with one
+    // that isn't zero, or NULL. (Not in a union: which member holds isn't known.)
+    static const char *zr_added_bytes(const ZcManifest *om, const ZcManifest *nm, const char *type,
+                                      unsigned char *at, unsigned size, const unsigned char *init,
+                                      int write, int depth)
+    {
+        char elem[256];
+        unsigned n = 0;
+        const char *found = NULL;
+        if (depth > 64 || !type) return NULL;
+        if (zr_array_of(type, elem, sizeof elem, &n))
+        {
+            unsigned es = size / n;
+            if (strchr(elem, '*') || zr_num(elem)) return NULL;
+            for (unsigned i = 0; i < n && !found; i++)
+                found = zr_added_bytes(om, nm, elem, at + (size_t)i * es, es,
+                                       init ? init + (size_t)i * es : NULL, write, depth + 1);
+            return found;
+        }
+        if (!zr_mf_grew(om, nm, type)) return NULL;
+        const ZcMfType *a = zr_mf_find(om, type), *b = zr_mf_find(nm, type);
+        if (b->kind == 1)
+        {
+            for (unsigned i = 0; i < b->nfields && !found; i++)
+            {
+                const ZcMfField *y = &b->fields[i];
+                unsigned char *p = at + y->offset;
+                if (zr_field_twin(b, y, a, NULL, NULL))
+                    found = zr_added_bytes(om, nm, zr_s(y->type), p, y->size,
+                                           init ? init + y->offset : NULL, write, depth + 1);
+                else if (write && init) memcpy(p, init + y->offset, y->size);
+                else if (write) memset(p, 0, y->size);
+                else
+                    for (unsigned k = 0; k < y->size && !found; k++)
+                        if (p[k]) found = b->c_name;
+            }
+        }
+        else if (b->kind == 4)
+        {
+            const ZcMfField *tag = zr_field_find(b, "tag"), *data = zr_field_find(b, "data");
+            if (!tag || !data) return NULL;
+            const ZcMfVariant *v = zr_variant_by_value(b, zr_int_read(at + tag->offset, tag->size));
+            unsigned ps = v && v->payload ? zr_type_size(nm, v->payload) : 0;
+            if (!ps || ps > data->size) return NULL;
+            int as_init = init && !memcmp(init + tag->offset, at + tag->offset, tag->size);
+            found = zr_added_bytes(om, nm, v->payload, at + data->offset, ps,
+                                   as_init ? init + data->offset : NULL, write, depth + 1);
+        }
+        return found;
+    }
+
     // One element of a block, by its path.
     static void zr_hp_elem_path(char *out, size_t size, const char *path, const ZrHpBlock *B,
                                 size_t k)
@@ -4036,6 +4299,9 @@ raw {
                     if (!zr_hp_is_live(B, k)) continue;
                     zr_hp_elem_path(sub, sizeof sub, path, B, k);
                     unsigned char *at = (unsigned char *)B->b.base + k * B->b.elem_size;
+                    if (hp->find_dirty && !hp->dirty)
+                        hp->dirty = zr_added_bytes(hp->mv->old, hp->mv->now, B->b.type, at,
+                                                   (unsigned)B->b.elem_size, NULL, 0, 0);
                     zr_hp_scan(hp, hp->mv->old, B->b.type, at, (unsigned)B->b.elem_size, sub, 0);
                 }
             }
@@ -4412,6 +4678,291 @@ raw {
         return m && m->format >= 5 ? m : NULL; // the layout this file reads
     }
 
+    // ---- Reserved room -------------------------------------------------------------------
+    //
+    // A struct marked @reserve_for_reload(N) ends in N unused bytes. A field added to it goes
+    // there: the struct keeps its size and its fields their places, so it is no change for
+    // anything above (zr_in_place), and no object moves. zc, which knows only the source, is told
+    // where the version running has the fields (its --layout: codegen_reserved.c describes the
+    // file). That is remembered with the version's manifest (ZrRoom), so a version that didn't
+    // build, was refused or crashed leaves no trace in it. What zc then does is checked like any
+    // other version's: the offsets decide.
+    //
+    // The bytes no version used are zero in every object: std/mem.zc's memory is, and Zen C
+    // gives a struct all its bytes. So a new field is zero, also in an object the Reloader
+    // doesn't see, as long as it goes in such bytes: never in those of a field removed, or that
+    // a version that crashed may have written. An object it does see where they aren't (made by
+    // C code) has every one of that type moved instead (zr_room_dirty).
+    //
+    // When what was added doesn't fit, or anything else about the struct changed, zc is run
+    // again without that struct in the file: a fresh layout, for the objects to be moved to.
+
+    static void zr_gap_add(ZrRoom *room, unsigned offset, unsigned size)
+    {
+        if (!size) return;
+        struct ZrGap *grown = (struct ZrGap *)realloc(room->gaps, (room->ngaps + 1) * sizeof(*grown));
+        if (!grown)
+        {
+            room->end = room->from; // nothing more goes in it: the next field moves them
+            return;
+        }
+        room->gaps = grown;
+        room->gaps[room->ngaps++] = (struct ZrGap){offset, size};
+    }
+
+    // A copy of the manifest of `v`, with its rooms as the version alone tells them, or NULL.
+    static ZcManifest *zr_mf_of(ZrVersion *v)
+    {
+        ZcManifest *m = zr_mf_copy(zr_version_manifest(v));
+        const ZcMfRoom *(*get)(void) =
+            m ? (const ZcMfRoom *(*)(void))zr_sym(v, "_zc_manifest_rooms") : NULL;
+        const ZcMfRoom *rooms = get ? get() : NULL;
+        unsigned n = 0;
+        while (rooms && rooms[n].c_name) n++;
+        ZrMf *all = (ZrMf *)m;
+        if (!n || !(all->rooms = (ZrRoom *)calloc(n, sizeof(ZrRoom)))) return m;
+        for (unsigned i = 0; i < n; i++)
+        {
+            const ZcMfType *t = zr_mf_find(m, rooms[i].c_name);
+            ZrRoom *room = &all->rooms[all->nrooms];
+            if (!t || rooms[i].offset > t->size || rooms[i].size > t->size - rooms[i].offset) continue;
+            room->c_name = zr_strdup(rooms[i].c_name);
+            if (!room->c_name) continue;
+            room->at = rooms[i];
+            room->at.c_name = room->c_name;
+            room->end = room->at.offset + room->at.size;
+            room->from = room->at.used < room->at.size ? room->at.offset + room->at.used : room->end;
+            all->nrooms++;
+        }
+        return m;
+    }
+
+    // What `now`'s rooms take over from the version running, `old`, for each struct that is the
+    // same or grown in place: the gaps, one more for each field removed, and which bytes were
+    // never used.
+    static void zr_rooms_carry(const ZcManifest *old, ZcManifest *now)
+    {
+        ZrMf *all = (ZrMf *)now;
+        for (unsigned i = 0; old && all && i < all->nrooms; i++)
+        {
+            ZrRoom *room = &all->rooms[i];
+            const ZcMfType *a = zr_mf_find(old, room->c_name), *b = zr_mf_find(now, room->c_name);
+            if (!a || !b || zr_mf_changed(old, now, room->c_name, 0, NULL)) continue; // a fresh one
+            const ZrRoom *was = zr_room(old, room->c_name);
+            if (!was)
+            {
+                room->end = room->from; // padding until now: not known to be zero
+                continue;
+            }
+            if (room->from < was->from) room->from = was->from;
+            if (room->end > was->end) room->end = was->end;
+            if (room->from > room->end) room->from = room->end;
+            for (unsigned k = 0; k < was->ngaps; k++) zr_gap_add(room, was->gaps[k].offset, was->gaps[k].size);
+            for (unsigned k = 0; k < a->nfields; k++)
+                if (!zr_field_twin(a, &a->fields[k], b, NULL, NULL))
+                    zr_gap_add(room, a->fields[k].offset, a->fields[k].size);
+        }
+    }
+
+    // `back` runs again, on the objects the version `crashed` ran on: what that one had in a room
+    // is used up, as its code may have written there.
+    static void zr_rooms_after_crash(ZcManifest *back, const ZcManifest *crashed)
+    {
+        ZrMf *all = (ZrMf *)back;
+        for (unsigned i = 0; all && crashed && i < all->nrooms; i++)
+        {
+            ZrRoom *room = &all->rooms[i];
+            const ZrRoom *its = zr_room(crashed, room->c_name);
+            const ZcMfType *a = zr_mf_find(back, room->c_name), *b = zr_mf_find(crashed, room->c_name);
+            if (!its || !a || !b || its->from <= room->from || !zr_in_place(back, a, b)) continue;
+            unsigned from = room->from;
+            room->from = its->from < room->end ? its->from : room->end;
+            zr_gap_add(room, from, room->from - from);
+        }
+    }
+
+    // What zc is to be told of each room of the version running, while a version is built.
+    typedef struct
+    {
+        ZcManifest *running; // types_now, or NULL
+        struct ZrRoomPlan
+        {
+            int dropped;     // not told: it gets a fresh layout
+            int why;         // ZR_ROOM_...
+            char *full;      // its lines, when the version tried is what fills its room exactly
+        } *plan;             // for each of running's rooms
+        unsigned n;
+    } ZrLayout;
+
+    static void zr_layout_free(ZrLayout *l)
+    {
+        for (unsigned i = 0; i < l->n; i++) free(l->plan[i].full);
+        free(l->plan);
+        memset(l, 0, sizeof *l);
+    }
+
+    static void zr_layout_init(ZrLayout *l, ZcManifest *running)
+    {
+        memset(l, 0, sizeof *l);
+        const ZrMf *all = (const ZrMf *)running;
+        if (!all || !all->nrooms) return;
+        l->plan = (struct ZrRoomPlan *)calloc(all->nrooms, sizeof(*l->plan));
+        if (!l->plan) return; // (no file: fresh layouts)
+        l->running = running;
+        l->n = all->nrooms;
+    }
+
+    typedef struct { unsigned offset, size; const char *name, *type; } ZrLayoutItem;
+
+    static int zr_layout_order(const void *a, const void *b)
+    {
+        const ZrLayoutItem *x = (const ZrLayoutItem *)a, *y = (const ZrLayoutItem *)b;
+        if (x->offset != y->offset) return x->offset < y->offset ? -1 : 1;
+        return x->size < y->size ? -1 : x->size > y->size;
+    }
+
+    // The lines of a struct with the size of `t` and the fields of `fields` (`t`, or the version
+    // tried of it), with the gaps of `room`; and, where `fields` lacks one of `t`'s, one there.
+    static int zr_layout_struct(FILE *f, const ZcMfType *t, const ZcMfType *fields, const ZrRoom *room)
+    {
+        ZrLayoutItem *items =
+            (ZrLayoutItem *)calloc((size_t)t->nfields + fields->nfields + room->ngaps + 1, sizeof(*items));
+        if (!items) return 0;
+        unsigned n = 0;
+        for (unsigned i = 0; i < fields->nfields; i++)
+        {
+            const ZcMfField *x = &fields->fields[i];
+            items[n++] = (ZrLayoutItem){x->offset, x->size, zr_s(x->name), x->type ? x->type : "?"};
+        }
+        for (unsigned i = 0; fields != t && i < t->nfields; i++)
+            if (!zr_field_twin(t, &t->fields[i], fields, NULL, NULL) && t->fields[i].size)
+                items[n++] = (ZrLayoutItem){t->fields[i].offset, t->fields[i].size, NULL, NULL};
+        for (unsigned i = 0; i < room->ngaps; i++)
+            items[n++] = (ZrLayoutItem){room->gaps[i].offset, room->gaps[i].size, NULL, NULL};
+        qsort(items, n, sizeof(*items), zr_layout_order);
+        fprintf(f, "struct %u %u %s\n", t->size, t->align, t->c_name);
+        int in_room = 0;
+        for (unsigned i = 0; i <= n; i++)
+        {
+            if (!in_room && (i == n || items[i].offset >= room->at.offset))
+            {
+                fprintf(f, "room %u %u\n", room->at.offset, room->at.size);
+                in_room = 1;
+            }
+            if (i == n) break;
+            if (items[i].name)
+                fprintf(f, "field %u %u %s %s\n", items[i].offset, items[i].size, items[i].name, items[i].type);
+            else
+                fprintf(f, "gap %u %u\n", items[i].offset, items[i].size);
+        }
+        fputs("end\n", f);
+        free(items);
+        return 1;
+    }
+
+    // The file for zc, at `path`. 0 if there is nothing to tell it, or no file: every struct then
+    // gets a fresh layout.
+    static int zr_layout_write(const ZrLayout *l, const char *path)
+    {
+        const ZrMf *all = (const ZrMf *)l->running;
+        unsigned told = 0;
+        for (unsigned i = 0; i < l->n; i++) told += !l->plan[i].dropped;
+        if (!told) return 0;
+        FILE *f = fopen(path, "w");
+        int ok = f != NULL;
+        if (f)
+        {
+            fputs("zc-layout 1\n", f);
+            for (unsigned i = 0; i < l->n && ok; i++)
+            {
+                const ZrRoom *room = &all->rooms[i];
+                const ZcMfType *t = zr_mf_find(l->running, room->c_name);
+                if (l->plan[i].dropped || !t) continue;
+                if (l->plan[i].full) fputs(l->plan[i].full, f);
+                else ok = zr_layout_struct(f, t, t, room);
+            }
+            ok = !ferror(f) && ok;
+            ok = fclose(f) == 0 && ok;
+            if (!ok) remove(path);
+        }
+        if (!ok)
+            fprintf(stderr, "reload: can't write %s: structs with reserved room are laid out afresh, and "
+                    "their objects moved if that changes anything\n", path);
+        return ok;
+    }
+
+    // The version tried, `b`, is `a` with its room exactly full, but for being bigger: zc didn't
+    // know the size of what was added, and left a byte (codegen_reserved.c). Told that size, it
+    // leaves none.
+    static int zr_exactly_full(const ZcMfType *a, const ZcMfType *b, const ZrRoom *was, const ZrRoom *now)
+    {
+        unsigned added;
+        if (a->align != b->align || b->size <= a->size || !zr_fields_kept(a, b, &added) || !added ||
+            now->at.offset != was->at.offset || now->at.used != now->at.size)
+            return 0;
+        for (unsigned i = 0; i < b->nfields; i++)
+        {
+            const ZcMfField *y = &b->fields[i];
+            if (!zr_field_twin(b, y, a, NULL, NULL) &&
+                (y->offset < was->from || y->offset > was->end || y->size > was->end - y->offset))
+                return 0;
+        }
+        return 1;
+    }
+
+    // `m`, the version tried, has structs laid out as the one running that aren't the same or
+    // grown in place even so: whether zc is to be run again, for a fresh layout of those (or for
+    // one of a room exactly full).
+    static int zr_layout_again(ZrLayout *l, const ZcManifest *m)
+    {
+        const ZrMf *all = (const ZrMf *)l->running;
+        int full = 0, dropped = 0;
+        for (int pass = 0; pass < 2 && !full; pass++)
+            for (unsigned i = 0; m && i < l->n; i++)
+            {
+                const ZrRoom *was = &all->rooms[i], *now = zr_room(m, was->c_name);
+                struct ZrRoomPlan *plan = &l->plan[i];
+                const ZcMfType *a = zr_mf_find(l->running, was->c_name), *b = zr_mf_find(m, was->c_name);
+                // (Not laid out so by zc itself: its N or a field's type changed.)
+                if (plan->dropped || !a || !b || !now || !now->at.as_running) continue;
+                if (!zr_mf_changed(l->running, m, was->c_name, 0, NULL)) continue;
+                if (pass == 0)
+                {
+                    size_t len = 0;
+                    if (plan->full || !zr_exactly_full(a, b, was, now)) continue;
+                    FILE *f = zr_ms_open(&plan->full, &len);
+                    if (!f) continue;
+                    int ok = zr_layout_struct(f, a, b, was);
+                    zr_ms_close(f);
+                    if (ok && plan->full) full++;
+                    else
+                    {
+                        free(plan->full);
+                        plan->full = NULL;
+                    }
+                    continue;
+                }
+                unsigned added;
+                plan->dropped = 1;
+                if (!plan->why && zr_fields_kept(a, b, &added) && added) plan->why = ZR_ROOM_FULL;
+                dropped++;
+            }
+        return full + dropped;
+    }
+
+    // Why the structs dropped were, in the version's rooms, for the report.
+    static void zr_layout_say_why(const ZrLayout *l, ZcManifest *m)
+    {
+        const ZrMf *all = (const ZrMf *)l->running;
+        for (unsigned i = 0; m && i < l->n; i++)
+        {
+            ZrRoom *now = l->plan[i].why ? zr_room(m, all->rooms[i].c_name) : NULL;
+            if (!now) continue;
+            now->why = l->plan[i].why;
+            now->was_left = all->rooms[i].end - all->rooms[i].from;
+        }
+    }
+
     enum { ZR_FRESH = 0x100 }; // a store entry given storage of its own by this reload
 
     static void zr_globals_free(ZcMfGlobal *g, unsigned n)
@@ -4493,7 +5044,7 @@ raw {
     // The store as it was is kept in store_prev until zr_store_settle.
     static int zr_store_extend(ZrReloader *r, ZrVersion *probe)
     {
-        ZcManifest *m = zr_mf_copy(zr_version_manifest(probe));
+        ZcManifest *m = zr_mf_of(probe);
         if (!m || !r->store) { zr_mf_free(m); return 0; }
         ZcMfGlobal *st = zr_globals_dup(r->store, r->nstore, m->nglobals);
         void **blocks = (void **)realloc(r->blocks, (r->nblocks + m->nglobals + 1) * sizeof(void *));
@@ -5077,7 +5628,7 @@ raw {
     // can't be read as the new layout.
     static int zr_globals_shared(ZrReloader *r, ZrVersion *v)
     {
-        ZcManifest *m = zr_mf_copy(zr_version_manifest(v));
+        ZcManifest *m = zr_mf_of(v);
         if (!m) return 0;
         int shared = 1;
         for (unsigned i = 0; i < m->nglobals && shared; i++)
@@ -5182,7 +5733,8 @@ raw {
             const ZcMfType *nt = is[0] ? zr_mf_find(nm, is) : NULL;
             const ZcMfType *ot = was[0] ? zr_mf_find(om, was) : NULL;
             int changed = was[0] && is[0] &&
-                          (strcmp(was, is) != 0 || zr_mf_changed(om, nm, is, 0, NULL));
+                          (strcmp(was, is) != 0 || zr_mf_changed(om, nm, is, 0, NULL) ||
+                           ((amb_old || amb_new) && zr_mf_grew(om, nm, is)));
             if (changed && (amb_old || amb_new))
                 zr_move_problem(&mv, "", "can't be moved: the functions the host looked up take "
                                 "pointers to more than one type, so which is the state isn't known");
@@ -5219,6 +5771,20 @@ raw {
                     mv.notes = NULL;
                 }
             }
+            else if (!changed && !dry && nt && nt->size <= r->state_size)
+                zr_added_bytes(om, nm, is, r->state, nt->size, NULL, 1, 0);
+        }
+
+        // The fields new in a reserved room, in the globals that kept their storage: their part of
+        // the initial value.
+        const ZcManifest *kept = dry ? NULL : zr_version_manifest(next);
+        for (unsigned i = 0; kept && i < kept->nglobals; i++)
+        {
+            const ZcMfGlobal *g = &kept->globals[i];
+            const ZcMfGlobal *s = zr_global_find(was, nwas, g->name);
+            if (s && s->addr == g->addr && !(g->flags & 2))
+                zr_added_bytes(om, nm, zr_s(g->type), (unsigned char *)g->addr, g->size,
+                               (const unsigned char *)g->init_value, 1, 0);
         }
 
         // Pointers into the blocks rebuilt, pointed at the new ones.
@@ -5230,6 +5796,40 @@ raw {
         free(heap_text);
         zr_hp_end(&hp);
         return mv.problems;
+    }
+
+    // A block the state reaches holds an object whose reserved room isn't zero where the version
+    // `nm` has a new field: that type is dropped from `l`, for its objects to be moved, and what
+    // is left of its room isn't used while this version runs. (The
+    // globals and the host's block are certainly theirs, and are written: zr_move_state.)
+    static int zr_room_dirty(ZrReloader *r, ZrLayout *l, const ZcManifest *nm)
+    {
+        ZrMf *all = (ZrMf *)l->running;
+        int grew = 0;
+        for (unsigned i = 0; nm && i < l->n && !grew; i++)
+            grew = zr_mf_grew(l->running, nm, all->rooms[i].c_name);
+        if (!grew) return 0;
+        ZrMove mv;
+        memset(&mv, 0, sizeof mv);
+        mv.dry = 1;
+        mv.old = l->running;
+        mv.now = nm;
+        struct ZrHeapPass hp;
+        zr_hp_begin(&hp, r, &mv);
+        hp.find_dirty = 1;
+        zr_hp_reach(&hp, r->store_prev ? r->store_prev : r->store,
+                    r->store_prev ? r->nstore_prev : r->nstore, l->running);
+        int found = 0;
+        for (unsigned i = 0; hp.dirty && i < l->n && !found; i++)
+            if (!strcmp(all->rooms[i].c_name, hp.dirty))
+            {
+                all->rooms[i].end = all->rooms[i].from;
+                l->plan[i].dropped = 1;
+                l->plan[i].why = ZR_ROOM_DIRTY;
+                found = 1;
+            }
+        zr_hp_end(&hp);
+        return found;
     }
 
     // The vtables in the storage being replaced, to refresh from now on (zr_reset_globals).
@@ -5560,8 +6160,19 @@ raw {
             const char *ctype = j < now->nparams ? now->params[j] : now->ret;
             zr_base_type(ctype, base, sizeof base);
             if (st && !amb && !strcmp(base, st) && strchr(zr_s(ctype), '*')) continue;
-            if (base[0] && zr_mf_find(now_m, base) &&
-                zr_mf_changed(was_m, now_m, base, 0, NULL))
+            // (After a crash, zr_roll_back: from the version that crashed to the one before it,
+            // which is grown in place the other way round.)
+            const ZcManifest *a = r->undoing ? now_m : was_m, *b = r->undoing ? was_m : now_m;
+            const ZcMfType *t = base[0] ? zr_mf_find(now_m, base) : NULL;
+            // A small struct passed by value goes in registers chosen by its fields' types: one
+            // that grew in place may go in others.
+    #ifdef __x86_64__
+            const unsigned in_registers = 16;
+    #else
+            const unsigned in_registers = 64;
+    #endif
+            if (t && (zr_mf_changed(a, b, base, 0, NULL) ||
+                      (t->size <= in_registers && !strchr(zr_s(ctype), '*') && zr_mf_grew(a, b, base))))
             {
                 snprintf(why, n, "it takes or returns a %s, which changed", base);
                 return why;
@@ -5844,7 +6455,9 @@ raw {
             char base[256];
             memcpy(base, st->name, (size_t)(sep - st->name));
             base[sep - st->name] = 0;
-            if (zr_mf_find(r->types_now, base) && zr_mf_changed(r->types_prev, r->types_now, base, 0, NULL))
+            const ZcManifest *a = r->undoing ? r->types_now : r->types_prev;
+            const ZcManifest *b = r->undoing ? r->types_prev : r->types_now;
+            if (zr_mf_find(r->types_now, base) && (zr_mf_changed(a, b, base, 0, NULL) || zr_mf_grew(a, b, base)))
             {
                 snprintf(why, n, "it makes a %s, which changed", base);
                 return why;
@@ -6062,7 +6675,9 @@ raw {
                 char base[256];
                 memcpy(base, name, (size_t)(sep - name));
                 base[sep - name] = 0;
-                if (zr_mf_find(r->types_now, base) && zr_mf_changed(c->m, r->types_now, base, 0, NULL)) return 0;
+                if (zr_mf_find(r->types_now, base) &&
+                    (zr_mf_changed(c->m, r->types_now, base, 0, NULL) || zr_mf_grew(c->m, r->types_now, base)))
+                    return 0;
             }
         }
         return (uint64_t)(uintptr_t)zr_stub_for(r, r->types_now, name, to);
@@ -6086,7 +6701,7 @@ raw {
         memset(&c, 0, sizeof c);
         c.r = r;
         c.number = v->number;
-        ZcManifest *vm = zr_mf_copy(zr_version_manifest(v));
+        ZcManifest *vm = zr_mf_of(v);
         c.m = vm;
         zr_fntab_init(&c.was, vm);
         zr_fntab_init(&c.now, r->types_now);
@@ -6765,6 +7380,7 @@ raw {
         ZcManifest *crashed_types = r->types_now;
         r->types_now = r->types_prev;
         r->types_prev = crashed_types; // for the checks below: from the crashed to the one before
+        r->undoing = 1;
         zr_stubs_undo(r, r->version, r->types_now, &r->current);
     #ifdef ZR_FORWARD
         // The crashed version's functions run the replaced version's, where the call means
@@ -6798,6 +7414,8 @@ raw {
         for (unsigned i = 0; live && i < live->nglobals; i++)
             if (live->globals[i].flags & 2) zr_refill_vtable(r, &live->globals[i]);
         zr_repoint_state(r, stderr);
+        r->undoing = 0;
+        zr_rooms_after_crash(r->types_now, r->types_prev);
         zr_mf_free(r->types_prev);
         r->types_prev = NULL;
         r->version--;
@@ -6867,10 +7485,21 @@ raw {
     static int zr_crashes(void *h) { return ((ZrReloader *)h)->crashes; }
 
     // The first type the host and version `m` (a copy, sorted) both define, described
-    // differently: the host's into *host and the version's into *mod. 0 if none.
+    // differently: the host's into *host and the version's into *mod. 0 if none. Of those, one
+    // with reserved room, which the host's never has, goes first: others may differ for holding it.
     static int zr_host_differs(const ZcManifest *m, const ZcMfType **host, const ZcMfType **mod)
     {
         if (!zr_host_mf || !m) return 0;
+        for (unsigned i = 0; i < zr_host_mf->ntypes; i++)
+        {
+            const ZcMfType *a = &zr_host_mf->types[i], *b = zr_mf_find(m, a->c_name);
+            if (b && zr_room(m, a->c_name))
+            {
+                *host = a;
+                *mod = b;
+                return 1;
+            }
+        }
         for (unsigned i = 0; i < zr_host_mf->ntypes; i++)
         {
             const ZcMfType *a = &zr_host_mf->types[i], *b = zr_mf_find(m, a->c_name);
@@ -6894,20 +7523,23 @@ raw {
     #define ZR_HOST_UCRT 1
     #endif
 
-    static int zr_build(void *h)
+    // zr_layout_again of the version `v`, just compiled: 1 if zc is to be run again (`v` is
+    // deleted).
+    static int zr_layout_retry(ZrLayout *lay, ZrVersion *v)
     {
-        ZrReloader *r = (ZrReloader *)h;
-    #ifdef ZR_HOST_UCRT
-        fprintf(stderr, "reload: this program is built for a C runtime other than msvcrt "
-                        "(UCRT, most likely), and a module's code uses msvcrt (tcc's C library "
-                        "on Windows): not loading %s. Build the program with an "
-                        "msvcrt MinGW-w64 gcc, such as MSYS2's MINGW64 (not UCRT64).\n",
-                r->source);
-        return 0;
-    #endif
-        r->seen = zr_newest(r);
-        double t0 = zr_now_ms();
+        if (!lay->n) return 0;
+        ZcManifest *m = zr_mf_of(v);
+        int again = zr_layout_again(lay, m);
+        zr_mf_free(m);
+        if (again) zr_version_delete(v);
+        return again;
+    }
 
+    // Runs zc on the source, telling it the layouts of `lay`, and compiles its C into `next`: 2,
+    // or 0 if either fails (the errors are printed), or 1 if it is to be done again, with what
+    // `lay` says now. `zc_done`: when zc was.
+    static int zr_make(ZrReloader *r, ZrLayout *lay, ZrVersion *next, double *zc_done)
+    {
         // The include directories go to zc too: it reads the module's C headers (to know the
         // names they declare) with them.
         size_t incs_len = 1;
@@ -6922,18 +7554,30 @@ raw {
             strcat(incs, "\" ");
         }
         size_t len = strlen(r->zc) + strlen(r->source) + strlen(r->c_file) + incs_len +
-                     (r->zc_flags ? strlen(r->zc_flags) : 0) + 64 + 4096; // + an absolute path
+                     (r->zc_flags ? strlen(r->zc_flags) : 0) + strlen(r->c_file) + 128 + 4096; // + an absolute path
         char *cmd = (char *)malloc(len);
-        if (!cmd)
+        size_t lay_len = strlen(r->c_file) + 64;
+        char *lay_file = (char *)malloc(lay_len), *lay_arg = (char *)malloc(lay_len + 16);
+        if (!cmd || !lay_file || !lay_arg)
         {
+            free(cmd);
+            free(lay_file);
+            free(lay_arg);
             free(incs);
             return 0;
         }
+        // Where the version running has the fields of its structs with reserved room, in a file
+        // beside the C file, removed once read. Only when it has such structs: a zc that wrote
+        // those knows the option.
+        snprintf(lay_file, lay_len, "%s.%d.layout", r->c_file, (int)getpid());
+        int told = zr_layout_write(lay, lay_file);
+        lay_arg[0] = 0;
+        if (told) snprintf(lay_arg, lay_len + 16, "--layout \"%s\" ", lay_file);
         // The source by its absolute path: zc then writes the C's #line directives with
         // absolute paths, which a debugger finds the .zc files by wherever it runs.
         char *abs_source = zr_realpath(r->source);
         snprintf(cmd, len,
-                 "\"%s\" transpile --reload -q %s%s \"%s\" -o \"%s\" 1>&2", r->zc, incs,
+                 "\"%s\" transpile --reload -q %s%s%s \"%s\" -o \"%s\" 1>&2", r->zc, lay_arg, incs,
                  r->zc_flags ? r->zc_flags : "", abs_source ? abs_source : r->source, r->c_file);
         free(abs_source);
         free(incs);
@@ -6950,6 +7594,9 @@ raw {
     #endif
         int rc = system(cmd);
         free(cmd);
+        if (told) remove(lay_file);
+        free(lay_file);
+        free(lay_arg);
         zr_find_tcc_dir(r->zc);
         if (rc != 0)
         {
@@ -6960,32 +7607,36 @@ raw {
         // (the C files it links, as built now: a later edit of one is a change for poll())
         int64_t linked = zr_watch_refresh(r);
         if (linked > r->seen) r->seen = linked;
-        double t1 = zr_now_ms();
+        *zc_done = zr_now_ms();
 
         // Using the globals already there if it can; defining them again if they changed.
-        ZrVersion next;
         int compiled = -1;
         if (r->current.loaded && r->store)
         {
-            compiled = zr_compile(r, &next, 0);
-            if (compiled == 0 && !zr_globals_shared(r, &next))
+            compiled = zr_compile(r, next, 0);
+            if (compiled == 0 && zr_layout_retry(lay, next)) return 1;
+            if (compiled == 0 && !zr_globals_shared(r, next))
             {
-                zr_version_delete(&next);
+                zr_version_delete(next);
                 compiled = -1;
             }
         }
-        if (compiled != 0) compiled = zr_compile(r, &next, 1);
+        if (compiled != 0)
+        {
+            compiled = zr_compile(r, next, 1);
+            if (compiled == 0 && zr_layout_retry(lay, next)) return 1;
+        }
         // The globals changed: those that did get storage of their own, the others keep theirs
         // (and pointers to them stay good), and the version is compiled against the store
         // again. If that fails, it keeps the storage it defines, as all of them used to.
-        if (compiled == 0 && next.owns_globals && r->current.loaded && r->store &&
-            zr_store_extend(r, &next))
+        if (compiled == 0 && next->owns_globals && r->current.loaded && r->store &&
+            zr_store_extend(r, next))
         {
             ZrVersion ext;
             if (zr_compile(r, &ext, 0) == 0 && zr_globals_shared(r, &ext))
             {
-                zr_version_delete(&next);
-                next = ext;
+                zr_version_delete(next);
+                *next = ext;
             }
             else
             {
@@ -6993,50 +7644,104 @@ raw {
                 zr_store_settle(r, 0);
             }
         }
-        double t2 = zr_now_ms();
         if (compiled != 0)
         {
             fprintf(stderr, "reload: %s did not compile%s\n", r->c_file,
                     r->current.loaded ? "; still running the previous version" : "");
             return 0;
         }
+        return 2;
+    }
+
+    static int zr_build(void *h)
+    {
+        ZrReloader *r = (ZrReloader *)h;
+    #ifdef ZR_HOST_UCRT
+        fprintf(stderr, "reload: this program is built for a C runtime other than msvcrt "
+                        "(UCRT, most likely), and a module's code uses msvcrt (tcc's C library "
+                        "on Windows): not loading %s. Build the program with an "
+                        "msvcrt MinGW-w64 gcc, such as MSYS2's MINGW64 (not UCRT64).\n",
+                r->source);
+        return 0;
+    #endif
+        r->seen = zr_newest(r);
+        double t0 = zr_now_ms(), t1 = t0;
+
+        // The version as zc and tcc make it: again when a struct with reserved room needs another
+        // layout than the version running gives it (once, unless a room is exactly full).
+        ZrVersion next;
+        ZrLayout lay;
+        zr_layout_init(&lay, r->current.loaded ? r->types_now : NULL);
+        for (;;)
+        {
+            int made = zr_make(r, &lay, &next, &t1);
+            if (made == 1) continue;
+            if (made == 0)
+            {
+                zr_layout_free(&lay);
+                return 0;
+            }
+            if (!lay.n) break;
+            ZcManifest *m = zr_mf_of(&next);
+            int again = zr_room_dirty(r, &lay, m);
+            zr_mf_free(m);
+            if (!again) break;
+            zr_version_delete(&next);
+            zr_store_settle(r, 0);
+        }
+        double t2 = zr_now_ms();
+
+        // The new version's types, with the reserved rooms as they are from now on if it loads.
+        ZcManifest *nm = zr_mf_of(&next);
+        zr_layout_say_why(&lay, nm);
+        if (r->current.loaded) zr_rooms_carry(r->types_now, nm);
+        zr_layout_free(&lay);
 
         // A version whose copy of a type the host defines too is described differently isn't
         // loaded, at the first build too: the host would use it as its own layout.
         if (!r->host_types_off && zr_host_mf)
         {
-            ZcManifest *m = zr_mf_copy(zr_version_manifest(&next));
             const ZcMfType *ht = NULL, *mt = NULL;
-            if (zr_host_differs(m, &ht, &mt))
+            if (zr_host_differs(nm, &ht, &mt))
             {
-                fprintf(stderr,
-                        "reload: %s is defined differently in the program and in %s, so this "
-                        "version is not loaded (the program's -> the module's):\n",
-                        zr_s(mt->zc_name ? mt->zc_name : mt->c_name), r->source);
-                zr_mf_report_type(stderr, ht, mt);
-                fprintf(stderr, "reload: build the program again with the module's type, or "
-                                "keep the type to the module (the program holding a void*)%s\n",
-                        r->current.loaded ? "; still running the previous version" : "");
+                const char *name = zr_s(mt->zc_name ? mt->zc_name : mt->c_name);
+                const char *still = r->current.loaded ? "; still running the previous version" : "";
+                if (zr_room(nm, mt->c_name))
+                    fprintf(stderr,
+                            "reload: %s has @reserve_for_reload in %s, and the program defines %s too, "
+                            "without the reserved room, so it would read the module's wrong: this version is "
+                            "not loaded. Take @reserve_for_reload off it, or keep the type to the module (the "
+                            "program holding a void*)%s\n",
+                            name, r->source, name, still);
+                else
+                {
+                    fprintf(stderr,
+                            "reload: %s is defined differently in the program and in %s, so this "
+                            "version is not loaded (the program's -> the module's):\n",
+                            name, r->source);
+                    zr_mf_report_type(stderr, ht, mt);
+                    fprintf(stderr, "reload: build the program again with the module's type, or "
+                                    "keep the type to the module (the program holding a void*)%s\n",
+                            still);
+                }
                 r->refused++;
-                zr_mf_free(m);
+                zr_mf_free(nm);
                 zr_version_delete(&next);
                 zr_store_settle(r, 0);
                 return 0;
             }
-            zr_mf_free(m);
         }
 
         // Room to keep the version being replaced, before anything about it changes.
         // A version that changes a type the host requires the same is not loaded.
         if (r->current.loaded && r->required_count && r->types_now)
         {
-            ZcManifest *m = zr_mf_copy(zr_version_manifest(&next));
             int refused = -1;
-            for (int i = 0; m && i < r->required_count && refused < 0; i++)
-                if (zr_mf_changed(r->types_now, m, r->required[i], 0, NULL)) refused = i;
+            for (int i = 0; nm && i < r->required_count && refused < 0; i++)
+                if (zr_mf_changed(r->types_now, nm, r->required[i], 0, NULL)) refused = i;
             if (refused >= 0)
             {
-                zr_mf_report(stderr, r->types_now, m, r->version + 1);
+                zr_mf_report(stderr, r->types_now, nm, r->version + 1);
                 fprintf(stderr,
                         "reload: %s changed, so this version is not loaded: the running state "
                         "can't be read as the new layout. Restart the program to use it; still "
@@ -7044,9 +7749,9 @@ raw {
                         r->required[refused], r->version);
                 r->refused++;
             }
-            zr_mf_free(m);
             if (refused >= 0)
             {
+                zr_mf_free(nm);
                 zr_version_delete(&next);
                 zr_store_settle(r, 0);
                 return 0;
@@ -7055,7 +7760,6 @@ raw {
 
         // State the new version would have to move: everything must be movable, or it isn't
         // loaded.
-        ZcManifest *nm = zr_mf_copy(zr_version_manifest(&next));
         if (r->current.loaded && nm && r->types_now)
         {
             char *why = NULL;

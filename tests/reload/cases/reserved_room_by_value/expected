@@ -1,0 +1,10 @@
+--- step 1
+by value 51, by pointer 51
+--- step 2
+reload: changes in version 2:
+reload:   Hit: force added in reserved room (0 of 8 bytes left)
+reload:   Hit: no reserved room left: adding another field moves every Hit
+reload: function pointers in the state: state.by_value still calls the old by_value (it takes or returns a Hit, which changed), state.by_pointer now calls the new by_pointer
+reload: old code still runs for: by_value (it takes or returns a Hit, which changed)
+Hit changed: no
+by value 51, by pointer 52, force 0.000000

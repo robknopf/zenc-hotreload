@@ -1,0 +1,32 @@
+--- step 1
+1 3 4 5, same objects: 1, 2
+--- step 2
+reload: changes in version 2:
+reload:   Big: more added in reserved room (24 of 48 bytes left)
+reload:   Cpu: switch added in reserved room (28 of 32 bytes left)
+reload:   Slot<int32_t>: used added in reserved room (31 of 32 bytes left)
+reload:   Slot<int64_t>: used added in reserved room (31 of 32 bytes left)
+Cpu changed: no
+Slot__int32_t changed: no
+Slot__int64_t changed: no
+Big changed: no
+1 3 4 5, same objects: 1, 2, new 0 false false 0
+--- step 3
+reload: changes in version 3:
+reload:   Big: last added in reserved room (20 of 48 bytes left)
+reload:   Cpu: double added in reserved room (24 of 32 bytes left)
+reload:   Slot<int32_t>: uses added in reserved room (24 of 32 bytes left)
+reload:   Slot<int64_t>: uses added in reserved room (24 of 32 bytes left)
+Cpu changed: no
+Slot__int32_t changed: no
+Slot__int64_t changed: no
+Big changed: no
+1 3 4 5, same objects: 1, 2, new 0 0 0 0
+--- step 4
+reload: changes in version 4:
+reload:   Cpu: auto renamed to short
+Cpu changed: no
+Slot__int32_t changed: no
+Slot__int64_t changed: no
+Big changed: no
+1 3 4 5, same objects: 1, 2

@@ -207,6 +207,28 @@ def run_all(zc, work):
         failed += 1
         failed_names.append('host_types')
 
+    # Reserved room, with a pointer the host's C code keeps: tests/reload/room_host.zc.
+    d = os.path.join(work, 'reserved room')
+    os.makedirs(d)
+    room_host = os.path.join(work, 'room_host' + EXE)
+    log, out_path = os.path.join(d, 'build.log'), os.path.join(d, 'out')
+    ok = build(zc, os.path.join(ROOT, 'tests', 'reload', 'room_host.zc'), room_host,
+               flags + ([] if WINDOWS else ['-rdynamic']), log)  # (its room_keep, for the module)
+    if ok:
+        with open(out_path, 'w') as out:
+            ok = run([room_host, zc, d], timeout=60, stdout=out, stderr=subprocess.STDOUT) == 0
+        with open(out_path, errors='replace') as f:
+            ok = ok and 'Shared has @reserve_for_reload in ' in f.read()
+    if ok:
+        print("  [PASS] reserved_room_host (a pointer C keeps stays good when a field is added)")
+        passed += 1
+    else:
+        print('  [FAIL] reserved_room_host')
+        text = ''.join(open(p, errors='replace').read() for p in (log, out_path) if os.path.exists(p))
+        print(indented(text, '      ', 40), end='')
+        failed += 1
+        failed_names.append('reserved_room_host')
+
     # The zc a host runs when it names none: tests/reload/default_zc_host.zc. Not with
     # TCC_DIR, whose libtcc is not zc's own: such a host knows no zc and uses PATH's.
     if not os.environ.get('TCC_DIR'):
