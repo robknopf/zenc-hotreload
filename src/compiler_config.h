@@ -70,6 +70,9 @@ typedef struct CompilerConfig
     /// 1 = the C is a module for a reload host (--reload): constructors and destructors run
     /// only when the host calls _zc_module_init and _zc_module_fini.
     int reload_mode;
+    /// --layout FILE: where the version a reload host runs has the fields of its structs with
+    /// reserved room (codegen_reserved.c); NULL for none.
+    const char *layout_file;
     int misra_output; ///< 1 = prefer MISRA-conforming generated C.
     uint64_t diag_mask;
 

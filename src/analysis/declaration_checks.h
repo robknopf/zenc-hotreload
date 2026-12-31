@@ -24,4 +24,10 @@ int validate_types(ParserContext *ctx);
  */
 int validate_definitions(ParserContext *ctx, ASTNode *root);
 
+/**
+ * @brief The C name of a struct with reserved room (@reserve_for_reload) that the C of a `raw`
+ *        block names, or NULL.
+ */
+const char *raw_names_reserved_struct(ParserContext *ctx, const char *content);
+
 #endif

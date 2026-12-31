@@ -69,6 +69,7 @@ src/codegen/codegen_stmt_handlers.c
 src/codegen/codegen_decl.c
 src/codegen/codegen_decl_preamble.c
 src/codegen/codegen_decl_struct.c
+src/codegen/codegen_reserved.c
 src/codegen/codegen_decl_emit.c
 src/codegen/codegen_decl_defs.c
 src/codegen/codegen_main.c

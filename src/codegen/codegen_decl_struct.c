@@ -11,6 +11,7 @@
 #include <string.h>
 #include "../platform/misra.h"
 #include "codegen_internal.h"
+#include "codegen_reserved.h"
 
 int enum_has_payload(ASTNode *node)
 {
@@ -217,6 +218,13 @@ static void emit_struct_defs_internal(ParserContext *ctx, ASTNode *node, Visited
                 continue;
             }
 
+            ReservedPlan *reserved = reserved_plan(
+                ctx, node, node->link_name ? node->link_name : declared_type_c_name(node));
+            if (reserved)
+            {
+                emit_reserved_measure(ctx, reserved);
+            }
+
             int tcc_layout = needs_tcc_layout(ctx, node);
             if (tcc_layout && node->strct.is_packed)
             {
@@ -299,7 +307,11 @@ static void emit_struct_defs_internal(ParserContext *ctx, ASTNode *node, Visited
             EMIT(ctx, " {");
             EMIT(ctx, "\n");
             emitter_indent(&ctx->cg.emitter);
-            if (node->strct.fields)
+            if (reserved)
+            {
+                emit_reserved_members(ctx, reserved);
+            }
+            else if (node->strct.fields)
             {
                 codegen_walker(ctx, node->strct.fields);
             }

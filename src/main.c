@@ -362,6 +362,15 @@ int main(int argc, char **argv)
                 snprintf(cfg->cc, sizeof(cfg->cc), "tcc");
             }
         }
+        else if (strcmp(arg, "--layout") == 0)
+        {
+            if (i + 1 >= argc)
+            {
+                report_missing_option_value(arg, "file");
+                return 1;
+            }
+            cfg->layout_file = argv[++i];
+        }
         else if (strcmp(arg, "--backend") == 0)
         {
             if (i + 1 >= argc)
@@ -779,6 +788,13 @@ int main(int argc, char **argv)
     {
         fprintf(stderr, COLOR_BOLD COLOR_RED "error" COLOR_RESET
                                              ": --reload does not support MISRA output yet\n");
+        return 1;
+    }
+
+    if (cfg->layout_file && !cfg->reload_mode)
+    {
+        fprintf(stderr,
+                COLOR_BOLD COLOR_RED "error" COLOR_RESET ": --layout is only for --reload\n");
         return 1;
     }
 

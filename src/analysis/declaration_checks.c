@@ -159,3 +159,58 @@ int validate_definitions(ParserContext *ctx, ASTNode *root)
     check_redefinitions_in(root->root.children, &set, &errors);
     return errors == 0;
 }
+
+static const char *reserved_struct_c_name(ASTNode *strct)
+{
+    if (strct->kind != NODE_STRUCT || !strct->strct.reserved_room || strct->strct.is_template)
+    {
+        return NULL;
+    }
+    return strct->link_name ? strct->link_name : declared_type_c_name(strct);
+}
+
+// The C name of the struct with reserved room that `t` names, or of any when `t` is NULL.
+static const char *find_reserved_struct(ParserContext *ctx, const Token *t)
+{
+    for (StructRef *ref = ctx->parsed_structs_list; ref; ref = ref->next)
+    {
+        const char *name = reserved_struct_c_name(ref->node);
+        if (name && (!t || is_token(*t, name)))
+        {
+            return name;
+        }
+    }
+    for (ASTNode *instance = ctx->instantiated_structs; instance; instance = instance->next)
+    {
+        const char *name = reserved_struct_c_name(instance);
+        if (name && (!t || is_token(*t, name)))
+        {
+            return name;
+        }
+    }
+    return NULL;
+}
+
+const char *raw_names_reserved_struct(ParserContext *ctx, const char *content)
+{
+    if (!find_reserved_struct(ctx, NULL))
+    {
+        return NULL;
+    }
+    Lexer l;
+    lexer_init(&l, content, ctx->config, ctx->current_filename);
+    Token before = {0};
+    for (Token t = lexer_next(&l); t.kind != TOK_EOF; t = lexer_next(&l))
+    {
+        // A name after `.` or `->` is a field.
+        int is_field = before.kind == TOK_ARROW ||
+                       (before.kind == TOK_OP && before.len == 1 && before.start[0] == '.');
+        const char *name = t.kind == TOK_IDENT && !is_field ? find_reserved_struct(ctx, &t) : NULL;
+        if (name)
+        {
+            return name;
+        }
+        before = t;
+    }
+    return NULL;
+}

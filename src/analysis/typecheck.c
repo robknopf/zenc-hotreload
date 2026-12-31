@@ -324,6 +324,28 @@ static void check_struct_layout_for_tcc(TypeChecker *tc, ASTNode *node)
     tc_warning(tc, node->token, msg);
 }
 
+// With --reload, the fields of a struct with reserved room are in memory in the order they were
+// added, so C that fills one by position (`Foe f = {10, 20};`) stops being right at the first
+// reload that adds a field. Zen C's literals name each field.
+static void check_reserved_struct_in_raw(TypeChecker *tc, ASTNode *raw)
+{
+    if (!tc->pctx->config->reload_mode || !raw->raw_stmt.content)
+    {
+        return;
+    }
+    const char *name = raw_names_reserved_struct(tc->pctx, raw->raw_stmt.content);
+    if (!name)
+    {
+        return;
+    }
+    char msg[MAX_ERROR_MSG_LEN];
+    snprintf(msg, sizeof(msg),
+             "This raw block names '%s', a @reserve_for_reload struct: a reload may put its fields "
+             "in another order, so C that initializes one must name them (`{.x = 1}`, not `{1}`)",
+             name);
+    tc_warning(tc, raw->token, msg);
+}
+
 void check_node(TypeChecker *tc, ASTNode *node, int depth)
 {
     if (!node || !tc)
@@ -1337,6 +1359,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
 
     case NODE_RAW_STMT:
         misra_check_raw_block(tc->pctx, node->token);
+        check_reserved_struct_in_raw(tc, node);
         break;
     case NODE_EXPR_FSTRING:
     {

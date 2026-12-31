@@ -657,6 +657,10 @@ struct ParserContext
             unsigned long long hash;
         } *reload_lambdas;
         int reload_lambda_count;
+        /// --layout: where the running version has the fields of its structs with reserved room
+        /// (codegen_reserved.c), once a struct asked for it.
+        struct ReservedLayout *reserved_layouts;
+        int reserved_layouts_read;
         /// While a function is emitted: the names that mean a static local's storage, by the
         /// depth of the block that declared them (a NULL c_name: shadowed by another local).
         struct
