@@ -499,6 +499,13 @@ reload: version 2 crashed (SIGSEGV, a bad memory access); back to version 1. Wha
 - The host's block is kept as it is if the reload didn't change its type (what the
   frames that did run did to it stays); if it did, it goes back to what it was before
   that reload [`crash_state_changed`].
+- A global the reload gave new storage (it, or a type it holds, changed) is the version
+  before's own again, with the value it had there before that reload; what the crashed version
+  did to the new one is gone [`crash_global_changed`], [`crash_global_heap_moved`]. The next
+  reload starts from the version that runs now, after two crashes in a row too, or with the
+  source put back [`crash_global_changed_twice`]. A global the crashed version added is added
+  again, with its initial value [`crash_globals_changed`], [`crash_first_global`]. The other
+  globals keep what the crashed version did to them.
 - The heap the reload moved goes back: the pointers it changed hold what they held, and
   the old blocks are the table's again; what the crashed version did to the new blocks
   is gone with them [`crash_heap_moved`]. A field the reload renamed has its old name and
