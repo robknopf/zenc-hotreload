@@ -1,0 +1,15 @@
+// A pointer to a struct (Foe) in a block of bytes from std/mem.zc, a program's own arena. When
+// Foe's layout changes, it can't be moved there: that version isn't loaded.
+import "std/io.zc"
+import "std/mem.zc"
+struct Foe { hp: int; }
+struct State { bytes: u8*; foe: Foe*; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.bytes == NULL {
+        state.bytes = alloc_n<u8>(256);
+        state.foe = (Foe*)state.bytes;
+        state.foe.hp = 10;
+    }
+    println(f"version 1: hp {state.foe.hp}");
+}

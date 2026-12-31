@@ -4034,6 +4034,10 @@ raw {
                     zr_hp_problem(hp, path, "points into a %s on the heap, at a part of it the new "
                                   "version doesn't have", B->b.type);
             }
+            else if (want && zr_mf_find(om, want) && zr_mf_find(nm, want) && zr_mf_changed(om, nm, want, 0, NULL))
+                // (A block of a type that holds one would have changed too.)
+                zr_hp_problem(hp, path, "points to a %s, whose layout changed, in memory allocated as %s, "
+                              "so it can't be moved", want, B->b.type ? B->b.type : "bytes");
             else if (want && zr_mf_grew(om, nm, want) && !(B->b.type && zr_mf_grew(om, nm, B->b.type)))
                 zr_hp_problem(hp, path, "points to a %s in memory allocated as %s, so whether its "
                               "reserved room is zero, for the new field, isn't known", want,
