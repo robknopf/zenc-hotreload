@@ -1,0 +1,5 @@
+// A crash in a reloaded version pauses the module: calls are skipped, also after a save that
+// doesn't build, until one that loads. That one starts from the version before the crash, with
+// its state. (pause-on-crash: the other cases' host has it off.)
+import "std/io.zc"
+fn reload_step( {

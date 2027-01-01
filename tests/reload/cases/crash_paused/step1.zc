@@ -1,0 +1,11 @@
+// A crash in a reloaded version pauses the module: calls are skipped, also after a save that
+// doesn't build, until one that loads. That one starts from the version before the crash, with
+// its state. (pause-on-crash: the other cases' host has it off.)
+import "std/io.zc"
+struct State { count: int; }
+fn crash(at: int) { let p = (int*)(usize)at; *p = 1; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    state.count = state.count + 1;
+    println(f"version 1: count {state.count}");
+}

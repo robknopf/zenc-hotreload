@@ -427,7 +427,7 @@ A program can keep running while its Zen C code is edited. A *host* program uses
 in memory, and switches to it between two calls. Globals, `static` locals and a block the
 host keeps survive the switch, and are moved field by field when an edit changes their
 layout; function pointers, trait objects and closures kept from before call the new code; a
-crash in the new code goes back to the version before; gdb and VS Code debug the reloaded
+crash in the new code pauses it until the next good save; gdb and VS Code debug the reloaded
 `.zc` code. A release build is the same source compiled ahead of time, with none of it.
 
 ```zc

@@ -178,7 +178,7 @@ fn main() -> int {
     while running {
         // between frames, when none of the module's code is running:
         if code.poll() { frame = code.symbol("game_frame"); }
-        // call(): a crash in the module goes back to the version before (see below)
+        // call(): a crash in the module pauses it until the next save that loads (see below)
         if !code.call(frame) { frame = code.symbol("game_frame"); }
     }
     code.free();
@@ -237,7 +237,8 @@ fn main() -> int {
 - Call `poll()` only when none of the module's code is running: between frames, between
   requests.
 - Call the module through `call(f)` or `call_with(f, arg)`, so a crash in it doesn't end
-  the program. False means it crashed (or was skipped): look its functions up again. On x86-64
+  the program. False means it crashed (or was skipped): look its functions up again. After a
+  crash the module is paused until a save that loads ("A crash in the new code"). On x86-64
   Linux the message says where: `version 2 crashed (SIGSEGV, a bad memory access) at
   /home/me/game/app.zc:15, in update`, or `in a call from` that line for a crash in a C library
   [`crash_says_line`].
@@ -597,10 +598,28 @@ SIGILL: a bad pointer, a division by zero) comes back there instead of ending th
 program, and the reload that brought that version is undone [`crash_rolled_back`]:
 
 ```
-reload: version 2 crashed (SIGSEGV, a bad memory access); back to version 1. What the crashed code did to the heap, globals and libraries isn't undone. Fix and save to try again
+reload: version 2 crashed (SIGSEGV, a bad memory access) at /home/me/game/app.zc:15, in update; back to version 1, PAUSED: calls are skipped until a new version loads. What the crashed code did to the heap, globals and libraries isn't undone. Fix and save to go on
 ```
 
-- The version before runs again: its functions, its vtables, the function pointers in
+**The module is then paused**, so that the program doesn't look as if the edit worked: `call()`
+and `call_with()` skip, and return false, until a save that loads, which goes on from the state
+of the version before [`crash_paused`]. A save that doesn't build leaves it paused. The host's
+own loop runs on, and has to: it keeps handling its window's events and calling `poll()`, or the
+save that fixes it isn't seen and the desktop may say the program doesn't respond. `paused()` is
+true meanwhile, for the host to show it:
+
+```zc
+if code.poll() { frame = code.symbol("game_frame"); }
+if code.paused() { draw_paused(); } // the host's own: its events, and a message on the screen
+else if !code.call(frame) { frame = code.symbol("game_frame"); }
+```
+
+With `pause_on_crash(false)` the version before runs on instead. Called while paused, it does so
+from there, as for a key that says "go on without the edit" [`say_host.zc`].
+
+What going back to the version before does, paused or not:
+
+- The version before is current again: its functions, its vtables, the function pointers in
   the state pointed back at it, and old functions that had followed into the crashed
   version follow the one before again [`crash_forward_undone`].
 - The host's block is kept as it is if the reload didn't change its type (what the
@@ -1019,4 +1038,5 @@ offsets from the start of the struct.
 | `version()`, `kept()`, `refused()` | versions loaded, old ones still loaded (at most one), builds not loaded |
 | `call(f)`, `call_with(f, arg)` | call a function of the module, catching a crash in it (see "A crash in the new code"); false if it crashed or was skipped |
 | `crashes()` | crashes caught |
+| `pause_on_crash(bool)`, `paused()` | whether calls are skipped after a crash until a new version loads (the default); whether they are now |
 | `free()` | the destructors, then every version released |

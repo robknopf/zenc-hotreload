@@ -94,6 +94,15 @@ fn main(argc: int, argv: char**) -> int {
     reload(&code, "the set-up");
     app(dir, 5, 3, 2);
     reload(&code, "the frame");
+
+    // A crash pauses the module: it's called no more, by any of the frames after it. Told not to
+    // pause, the version before runs on.
+    put(dir, "part.zc", r"fn part() -> int { let p: int* = NULL; *p = 1; return 2; }");
+    reload(&code, "a crash");
+    let frame: fn*() = code.symbol("app_frame");
+    if !code.paused() || code.call(frame) || code.crashes() != 1 { printf("FAIL not paused\n"); return 1; }
+    code.pause_on_crash(false);
+    if code.paused() || !code.call(frame) { printf("FAIL still paused\n"); return 1; }
     code.free();
     return 0;
 }

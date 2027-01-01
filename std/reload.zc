@@ -463,6 +463,8 @@ raw {
         int undoing;                 // in zr_roll_back, going from the version that crashed to
                                      // the one before: types_prev is the newer
         int broken;                  // crashed with nothing to go back to: calls are skipped
+        int pause;                   // whether a crash pauses (zr_set_pause), and whether one has:
+        int paused;                  // calls are skipped, until a version loads
         int crashes;
         struct ZrStubs { unsigned char *page; size_t used, size; } *stubs; // far jumps
         unsigned nstubs;
@@ -2348,6 +2350,7 @@ raw {
                     "(as 1048576, 512K, 64M or 2G): keeping the default, 256 MB\n", keep_heap);
         r->verbose = 1;
         r->time_limit = 10000;
+        r->pause = 1;
         r->seen = -1;
         r->ino_fd = -1;
         const char *scan = getenv("ZC_RELOAD_SCAN");
@@ -8949,11 +8952,12 @@ raw {
         {
             int was = r->version;
             zr_roll_back(r);
+            r->paused = r->pause;
             fprintf(stderr,
-                    "reload: version %d crashed (%s)%s; back to version %d. What the crashed code "
-                    "did to the heap, globals and libraries isn't undone. Fix and save to try "
-                    "again\n",
-                    was, how, place, r->version);
+                    "reload: version %d crashed (%s)%s; back to version %d%s. What the crashed code "
+                    "did to the heap, globals and libraries isn't undone. Fix and save to %s\n",
+                    was, how, place, r->version, r->paused ? ", PAUSED: calls are skipped until a new version loads" : "",
+                    r->paused ? "go on" : "try again");
         }
         else
         {
@@ -8970,7 +8974,7 @@ raw {
     static int zr_call(void *h, void *fn, void *arg, int with_arg)
     {
         ZrReloader *volatile r = (ZrReloader *)h;
-        if (!r || !fn || r->broken) return 0;
+        if (!r || !fn || r->broken || r->paused) return 0;
         for (int i = 0; i < r->fetched_count; i++)
             if (r->fetched_use[i].addr == fn && r->fetched_use[i].calls < 1000) r->fetched_use[i].calls++;
         zr_guard_install();
@@ -9015,6 +9019,14 @@ raw {
         zr_crashed(r, zr_guard_sig);
         return 0;
     }
+
+    // Off while paused: the version gone back to runs on.
+    static void zr_set_pause(void *h, int on)
+    {
+        ((ZrReloader *)h)->pause = on;
+        if (!on) ((ZrReloader *)h)->paused = 0;
+    }
+    static int zr_paused(void *h) { return ((ZrReloader *)h)->paused || ((ZrReloader *)h)->broken; }
 
     static int zr_crashes(void *h) { return ((ZrReloader *)h)->crashes; }
 
@@ -9511,6 +9523,7 @@ raw {
         int first = !r->current.loaded;
         // What undoing this reload would need (zr_call, after a crash in the new code).
         r->broken = 0;
+        r->paused = 0;
         r->can_roll_back = !first && keep_current;
         r->nfwd_before = r->nfwd;
         zr_store_before_drop(r);
@@ -9878,6 +9891,8 @@ extern fn zr_kept(h: void*) -> c_int;
 extern fn zr_free(h: void*);
 extern fn zr_call(h: void*, f: void*, arg: void*, with_arg: c_int) -> c_int;
 extern fn zr_crashes(h: void*) -> c_int;
+extern fn zr_set_pause(h: void*, on: c_int);
+extern fn zr_paused(h: void*) -> c_int;
 
 /// A module rebuilt from Zen C source and reloaded into this process. See the top of
 /// std/reload.zc.
@@ -10007,16 +10022,26 @@ impl Reloader {
 
     /// Calls `f`, a function of the module, so that a crash in it (SIGSEGV, SIGBUS, SIGFPE,
     /// SIGILL) doesn't end the program. If the version running came from a reload, the
-    /// reload is undone: the version before runs again, with the state as it was. What the
-    /// crashed code did to the heap, globals and libraries isn't undone. True if `f` ran
-    /// to the end; false if it crashed, or was skipped (a version crashed with none to go
-    /// back to; calls are skipped until a new one loads): look up symbols again.
+    /// reload is undone: the version before is current again, with the state as it was. What
+    /// the crashed code did to the heap, globals and libraries isn't undone. The module is then
+    /// paused: calls are skipped until a new version loads (pause_on_crash). True if `f` ran to
+    /// the end; false if it crashed, or was skipped: look up symbols again.
     fn call(self, f: fn*()) -> bool { return zr_call(self.handle, (void*)f, NULL, 0) != 0; }
 
     /// call() for a function taking a pointer (the host's block, say).
     fn call_with(self, f: fn*(void*), arg: void*) -> bool {
         return zr_call(self.handle, (void*)f, arg, 1) != 0;
     }
+
+    /// Whether a crash in a reloaded version pauses the module (true by default): call() and
+    /// call_with() skip, until a save that loads, so that the program doesn't look as if the
+    /// edit worked. Off, the version before runs on. Turned off while paused, it runs on from
+    /// there.
+    fn pause_on_crash(self, on: bool) { zr_set_pause(self.handle, on ? 1 : 0); }
+
+    /// True while calls are skipped after a crash. The host runs on: it should keep handling its
+    /// window's events, calling poll() and, if it can, showing that the game is paused.
+    fn paused(self) -> bool { return zr_paused(self.handle) != 0; }
 
     /// Crashes caught by call() and call_with().
     fn crashes(self) -> int { return (int)zr_crashes(self.handle); }

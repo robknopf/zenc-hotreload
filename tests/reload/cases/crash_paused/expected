@@ -1,0 +1,15 @@
+--- step 1
+version 1: count 1
+--- step 2
+version 2: count 2
+(crashed)
+(skipped)
+--- step 3
+(build failed, running the previous module)
+(paused)
+(crashed)
+(skipped)
+--- step 4
+version 4: count 2
+--- step 5
+version 5: count 3

@@ -243,6 +243,7 @@ def run_all(zc, work):
                 ('the set-up', ['changed, but not run again: app_init, which the program called once',
                                 '!made from it']),
                 ('the frame', ['!made from it', '!not run again']),
+                ('a crash', ['/part.zc:1, in part; back to version 6, PAUSED: calls are skipped', '!made from it']),
             ]
             ok = ok and len(parts) == len(want)
             for (name, lines), part in zip(want, parts):

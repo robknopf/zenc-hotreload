@@ -55,6 +55,7 @@ raw {
         void *r = zr_new(source, c_file);
         zr_set_zc(r, zc);
         zr_set_verbose(r, 0);
+        zr_set_pause(r, 0); // (a crash goes back to the version before, which is run again)
         static unsigned char state[4096];
         zr_keep_state(r, state, sizeof state);
         char line[256];

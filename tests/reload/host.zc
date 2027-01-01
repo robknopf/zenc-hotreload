@@ -12,7 +12,8 @@
 //
 // The host calls each step through the Reloader's call_with(), so a crash in it is caught:
 // it prints "(crashed)", looks the step up again and calls it once more ("(skipped)" if no
-// version can run).
+// version can run). A crash doesn't pause the module, unless the case has a `pause-on-crash`
+// file: then "(paused)" is printed for each step that finds it paused.
 //
 // The host prints "--- step N" before each step, so the expected output shows which
 // version printed what. If CASE_DIR has a `print-type` file, it names a type whose layout
@@ -169,6 +170,10 @@ fn main(argc: int, argv: char**) -> int {
     let says_path: char[4096];
     snprintf(says_path, 4096, "%s/says", case_dir);
     code.verbose(exists(says_path));
+    let pause_path: char[4096];
+    snprintf(pause_path, 4096, "%s/pause-on-crash", case_dir);
+    let pauses = exists(pause_path);
+    if !pauses { code.pause_on_crash(false); }
     // A `time-limit` file has the milliseconds a call may run.
     let limit: char[256];
     if read_word(case_dir, "time-limit", limit) { code.time_limit(atoi(limit)); }
@@ -232,6 +237,7 @@ fn main(argc: int, argv: char**) -> int {
         } else {
             println("(build failed, running the previous module)");
         }
+        if pauses && code.paused() { println("(paused)"); }
         // Through call_with, so a crash in the step comes back here: the host then looks the
         // step up again (in the version it went back to, if any) and calls it once more.
         if step != NULL && !code.call_with(step, state) {
