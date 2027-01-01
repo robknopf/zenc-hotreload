@@ -1,0 +1,16 @@
+--- step 1
+  drop 1
+version 1: 2 3
+--- step 2
+  gone:
+  held:
+  drop 2
+  call:
+  drop 3
+  drop 4
+version 2: 5 6
+--- step 3
+version 3: 7 5
+--- step 4
+  drop 7
+version 4: 8 5

@@ -12,6 +12,7 @@
 #include <string.h>
 #include "../platform/misra.h"
 #include "codegen_internal.h"
+#include "analysis/drop_traits.h"
 
 // --reload: the type of a global whose storage a reload host keeps, or NULL for one the module
 // keeps itself (a constant, a thread-local, or one whose type C cannot spell, which only the C
@@ -38,6 +39,18 @@ char *reload_global_type(ParserContext *ctx, ASTNode *node)
 {
     Type *t = reload_global_c_type(ctx, node);
     return t ? c_type_spelling(ctx, t) : NULL;
+}
+
+int global_has_drop_flag(ParserContext *ctx, ASTNode *node)
+{
+    if (node->kind != NODE_VAR_DECL)
+    {
+        return 0;
+    }
+    Type *t = node->type_info            ? node->type_info
+              : node->var_decl.init_expr ? node->var_decl.init_expr->type_info
+                                         : NULL;
+    return t && type_needs_drop(ctx, t);
 }
 
 // Writes the global `let` or `def` `node`: its definition, or, with `as_extern`, the `extern`
@@ -185,24 +198,24 @@ static void emit_global(ParserContext *ctx, ASTNode *node, int as_extern)
         emit_var_decl_type(ctx, host_kept, variable_c_name(node));
         EMIT(ctx, ";\n#endif\n");
     }
-    // A global with Drop has a drop flag: assigning to it drops the old value.
-    if (node->kind == NODE_VAR_DECL)
+    // Assigning to a global with a drop flag drops the old value. A reload host keeps the flag with
+    // the global.
+    if (global_has_drop_flag(ctx, node))
     {
-        Type *t = node->type_info            ? node->type_info
-                  : node->var_decl.init_expr ? node->var_decl.init_expr->type_info
-                                             : NULL;
-        ASTNode *def = named_type_def(ctx, t);
-        if (def && def->type_info && def->type_info->traits.has_drop)
+        const char *flag = variable_c_name(node);
+        if (as_extern)
         {
-            if (as_extern)
-            {
-                EMIT(ctx, "extern int __z_drop_flag_%s;\n", variable_c_name(node));
-            }
-            else
-            {
-                EMIT(ctx, "int __z_drop_flag_%s = %d;\n", variable_c_name(node),
-                     node->var_decl.init_expr ? 1 : 0);
-            }
+            EMIT(ctx, "extern int __z_drop_flag_%s;\n", flag);
+        }
+        else if (host_kept)
+        {
+            EMIT(ctx, "#ifdef ZC_RELOAD_OWN_GLOBALS\n");
+            EMIT(ctx, "int __z_drop_flag_%s = %d;\n", flag, node->var_decl.init_expr ? 1 : 0);
+            EMIT(ctx, "#else\nextern int __z_drop_flag_%s;\n#endif\n", flag);
+        }
+        else
+        {
+            EMIT(ctx, "int __z_drop_flag_%s = %d;\n", flag, node->var_decl.init_expr ? 1 : 0);
         }
     }
     if (node->cfg_condition)
@@ -530,11 +543,22 @@ static void reload_collect_in(ParserContext *ctx, ASTNode *node, const char *fna
     }
 }
 
-void reload_collect_statics(ParserContext *ctx, ASTNode *funcs)
+void reload_collect_statics(ParserContext *ctx, ASTNode *globals, ASTNode *funcs)
 {
     if (!ctx->config->reload_mode || ctx->config->use_cpp)
     {
         return;
+    }
+    // (The lambdas in the globals' values: a closure is followed from there as well.)
+    for (ASTNode *g = globals; g; g = g->next)
+    {
+        if (g->kind == NODE_VAR_DECL && g->var_decl.init_expr)
+        {
+            int nlambda = 0;
+            reload_lambda_places(ctx, g, variable_c_name(g), &nlambda);
+            reload_collect_in(ctx, g->var_decl.init_expr, variable_c_name(g), g->cfg_condition, 0,
+                              &nlambda);
+        }
     }
     for (ASTNode *f = funcs; f; f = f->next)
     {

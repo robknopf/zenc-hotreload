@@ -1,0 +1,12 @@
+// Globals whose values are lambdas, or hold one: an edit to a lambda's body is followed, as one in
+// a function is.
+import "std/io.zc"
+import "std/mem.zc"
+struct State { n: int; }
+struct Hooks { n: int; hit: fn(int) -> int; }
+let twice: fn(int) -> int = fn(x: int) -> int { return x * 2 + 200; };
+let hooks: Hooks = Hooks{n: 1, hit: fn(x: int) -> int { return x + 20; }};
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    println(f"version 2: {twice(1)} {hooks.hit(1)}");
+}

@@ -2500,6 +2500,15 @@ raw {
         return x;
     }
 
+    // The global that the global `name` is the drop flag of (whether it holds a value to drop,
+    // codegen_decl_emit.c's emit_global), or NULL: not a drop flag. It's the program's state as
+    // that one is, but isn't the program's own.
+    static const char *zr_drop_flag_of(const char *name)
+    {
+        static const char start[] = "__z_drop_flag_";
+        return name && !strncmp(name, start, sizeof start - 1) ? name + sizeof start - 1 : NULL;
+    }
+
     static const ZcMfGlobal *zr_global_find(const ZcMfGlobal *g, unsigned n, const char *name)
     {
         name = zr_s(name);
@@ -3199,6 +3208,7 @@ raw {
         {
             const ZcMfGlobal *b = &now->globals[i];
             if (b->flags & 2) continue; // a vtable: refreshed, not the program's state
+            if (zr_drop_flag_of(b->name)) continue;
             const ZcMfGlobal *a = zr_global_find(old->globals, old->nglobals, b->name);
             const char *held = NULL;
             // The same type name, but its layout (and so maybe its size) changed: that's the
@@ -3221,7 +3231,8 @@ raw {
         for (unsigned i = 0; i < old->nglobals; i++)
         {
             const ZcMfGlobal *a = &old->globals[i];
-            if ((a->flags & 2) || zr_global_find(now->globals, now->nglobals, a->name)) continue;
+            if ((a->flags & 2) || zr_drop_flag_of(a->name)) continue;
+            if (zr_global_find(now->globals, now->nglobals, a->name)) continue;
             ZR_MF_HEADER();
             fputs(first ? "reload:   globals: " : ", ", out);
             first = 0;
@@ -8207,13 +8218,19 @@ raw {
                 zr_refill_vtable(r, g);
                 continue;
             }
-            const ZcMfGlobal *was = zr_global_find(r->types_prev->globals, r->types_prev->nglobals, g->name);
-            int marked = g->flags & 1;
-            int edited = was && !zr_same_init(r->types_prev, r->types_now, zr_s(was->init), zr_s(g->init));
-            if (!marked && !edited) continue;
-            zr_reset_note(r, g, was);
+            // (A drop flag goes back when its global does, or when that starts again as another type.)
+            const char *of = zr_drop_flag_of(g->name);
+            const ZcMfGlobal *it = of ? zr_global_find(live->globals, live->nglobals, of) : g;
+            if (!it) continue;
+            const ZcMfGlobal *was = zr_global_find(r->types_prev->globals, r->types_prev->nglobals, it->name);
+            int marked = it->flags & 1;
+            int edited = was && !zr_same_init(r->types_prev, r->types_now, zr_s(was->init), zr_s(it->init));
+            int retyped = of && was && strcmp(zr_s(was->type), zr_s(it->type));
+            if (!marked && !edited && !retyped) continue;
+            zr_reset_note(r, g, of ? zr_global_find(r->types_prev->globals, r->types_prev->nglobals, g->name) : was);
             if (g->init_value) memcpy(g->addr, g->init_value, g->size);
             else memset(g->addr, 0, g->size);
+            if (of) continue;
             fputs(n++ ? ", " : "reload: back to their initial values: ", log);
             if (marked) fprintf(log, "%s (@reset_on_reload)", zr_s(g->name));
             else

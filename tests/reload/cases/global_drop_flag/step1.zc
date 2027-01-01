@@ -1,0 +1,23 @@
+// Whether a global holds a value to drop is kept across reloads, as the value is. Version 1 moves
+// out of `gone` and fills `held` and `call`, which have no value of their own; version 2 assigns
+// to each: nothing to drop, then one value each. Version 3 edits the value of `gone`, so it's
+// there again, for version 4 to drop.
+import "std/io.zc"
+import "std/mem.zc"
+struct Tr { id: int; }
+impl Drop for Tr { fn drop(self) { println(f"  drop {self.id}"); } }
+struct State { n: int; }
+let gone: Tr = Tr{id: 1};
+let held: Tr;
+let call: fn() -> int;
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.n == 0 {
+        let out = gone;
+        held = Tr{id: 2};
+        let t = Tr{id: 3};
+        call = fn() -> int { return t.id; };
+        state.n = 1;
+    }
+    println(f"version 1: {held.id} {call()}");
+}

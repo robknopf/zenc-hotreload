@@ -1,0 +1,13 @@
+// A lambda with a capture kept in a global of its own: an edit to it is followed, and a later
+// version can give the global another.
+import "std/io.zc"
+import "std/mem.zc"
+let add: fn(int) -> int;
+let set: bool = false;
+struct State { n: int; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if !set { let k = 10; add = fn(x: int) -> int { return x + k + 100; }; set = true; }
+    if state.n == 0 { let j = 1000; add = fn(x: int) -> int { return x + j + 1; }; state.n = 1; }
+    println(f"version 4: {add(1)}");
+}

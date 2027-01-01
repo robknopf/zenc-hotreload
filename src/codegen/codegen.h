@@ -363,7 +363,7 @@ char *test_c_name(ParserContext *ctx, ASTNode *test);
 Type *reload_global_c_type(ParserContext *ctx, ASTNode *node);
 /** @brief reload_global_c_type in C (`int32_t`), or NULL. */
 char *reload_global_type(ParserContext *ctx, ASTNode *node);
-void reload_collect_statics(ParserContext *ctx, ASTNode *funcs);
+void reload_collect_statics(ParserContext *ctx, ASTNode *globals, ASTNode *funcs);
 struct ReloadLambda *reload_lambda(ParserContext *ctx, ASTNode *lambda, int make);
 void emit_reload_statics(ParserContext *ctx);
 const char *reload_static_name(ParserContext *ctx, ASTNode *decl);
@@ -374,6 +374,18 @@ void reload_block_leave(ParserContext *ctx);
 void reload_local_declared(ParserContext *ctx, const char *name, const char *c_name);
 const char *reload_rename(ParserContext *ctx, const char *name);
 void emit_lambda_defs(ParserContext *ctx);
+
+/**
+ * @brief Declares the functions of the lambdas in the values of globals (`let f = fn(...) ...;`),
+ * which the globals' C names before emit_lambda_defs writes them.
+ */
+void emit_global_lambda_protos(ParserContext *ctx);
+
+/**
+ * @brief Whether the global `node` has a drop flag, `__z_drop_flag_<its variable_c_name>`: it holds
+ * a value with Drop (a struct, a closure, a tuple or an array of them).
+ */
+int global_has_drop_flag(ParserContext *ctx, ASTNode *node);
 void emit_protos(ParserContext *ctx, ASTNode *node, VisitedModules **visited);
 void emit_impl_vtables(ParserContext *ctx);
 

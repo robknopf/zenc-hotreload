@@ -1,0 +1,100 @@
+// features/variables: assigning to a global that holds a value with Drop drops the old value, be
+// it a struct, a closure, a tuple or an array of them. Only a struct's had its drop flag: the C
+// of the others named one that wasn't declared.
+
+struct Tracked {
+    id: int;
+}
+
+let drops: int = 0;
+let dropped_ids: int = 0;
+
+impl Drop for Tracked {
+    fn drop(self) {
+        drops = drops + 1;
+        dropped_ids = dropped_ids * 10 + self.id;
+    }
+}
+
+let g_struct: Tracked;
+let g_closure: fn(int) -> int;
+let g_moved: fn() -> int;
+let g_valued: fn(int) -> int = fn(x: int) -> int { return x + 1; };
+let g_tuple: (Tracked, int);
+let g_array: Tracked[2];
+
+fn set_closure(id: int) {
+    let t = Tracked { id: id };
+    g_closure = fn(x: int) -> int { return x + t.id; };
+}
+
+test "a struct" {
+    drops = 0;
+    g_struct = Tracked { id: 1 };
+    expect_eq(drops, 0, "a global without a value has nothing to drop");
+    g_struct = Tracked { id: 2 };
+    expect_eq(drops, 1, "the old one is dropped");
+}
+
+test "a closure, set in a function" {
+    drops = 0;
+    dropped_ids = 0;
+    set_closure(4);
+    expect_eq(g_closure(10), 14, "it is called with what it captured");
+    expect_eq(drops, 0, "nothing to drop yet");
+    set_closure(5);
+    expect_eq(g_closure(10), 15, "the new one is called");
+    expect_eq(drops, 1, "what the old one captured is dropped, once");
+    expect_eq(dropped_ids, 4, "and it is the old one's");
+}
+
+test "a closure, set from a closure" {
+    drops = 0;
+    set_closure(6);
+    drops = 0;
+    let set = fn() { set_closure(7); };
+    set();
+    expect_eq(g_closure(0), 7, "the new one is called");
+    expect_eq(drops, 1, "the old one is dropped");
+}
+
+test "a closure moved out of a global" {
+    drops = 0;
+    {
+        let t = Tracked { id: 8 };
+        g_moved = fn() -> int { return t.id; };
+        let here = g_moved;
+        expect_eq(here(), 8, "it is moved into the local");
+    }
+    expect_eq(drops, 1, "the local drops it");
+    g_moved = fn() -> int { return 9; };
+    expect_eq(drops, 1, "the global has nothing left to drop");
+    expect_eq(g_moved(), 9, "the new one is called");
+}
+
+test "a closure global with a value" {
+    expect_eq(g_valued(1), 2, "its value");
+    let k = 10;
+    g_valued = fn(x: int) -> int { return x + k; };
+    expect_eq(g_valued(1), 11, "the one assigned");
+}
+
+test "a tuple" {
+    drops = 0;
+    g_tuple = (Tracked { id: 1 }, 5);
+    expect_eq(drops, 0, "nothing to drop yet");
+    g_tuple = (Tracked { id: 2 }, 6);
+    expect_eq(drops, 1, "the old one's value is dropped");
+    expect_eq(g_tuple.1, 6, "the new one is there");
+}
+
+test "an array" {
+    drops = 0;
+    dropped_ids = 0;
+    g_array = [Tracked { id: 1 }, Tracked { id: 2 }];
+    expect_eq(drops, 0, "nothing to drop yet");
+    g_array = [Tracked { id: 3 }, Tracked { id: 4 }];
+    expect_eq(drops, 2, "each old element is dropped");
+    expect_eq(dropped_ids, 12, "in order");
+    expect_eq(g_array[1].id, 4, "the new ones are there");
+}

@@ -1190,6 +1190,19 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
     for (ASTNode *g = globals; g; g = g->next)
     {
         Type *type = reload_global_c_type(ctx, g);
+        if (type && global_has_drop_flag(ctx, g))
+        {
+            if (g->cfg_condition)
+            {
+                EMIT(ctx, "#if %s\n", g->cfg_condition);
+            }
+            EMIT(ctx, "static const int _zc_mf_init___z_drop_flag_%s = %d;\n", variable_c_name(g),
+                 g->var_decl.init_expr ? 1 : 0);
+            if (g->cfg_condition)
+            {
+                EMIT(ctx, "#endif\n");
+            }
+        }
         if (!type || !g->var_decl.init_expr)
         {
             continue;
@@ -1266,6 +1279,16 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
             EMIT(ctx, "0, 0");
         }
         EMIT(ctx, ", %d},\n", g->var_decl.reset_on_reload ? 1 : 0);
+        // Its drop flag is kept with it: whether it holds a value to drop (std/reload.zc's
+        // zr_drop_flag_of).
+        if (global_has_drop_flag(ctx, g))
+        {
+            const char *flag = variable_c_name(g);
+            EMIT(ctx,
+                 "    {\"__z_drop_flag_%s\", \"int\", sizeof(int), (void *)&__z_drop_flag_%s, "
+                 "\"%d\", &_zc_mf_init___z_drop_flag_%s, 0},\n",
+                 flag, flag, g->var_decl.init_expr ? 1 : 0, flag);
+        }
         if (g->cfg_condition)
         {
             EMIT(ctx, "#endif\n");
@@ -1817,9 +1840,10 @@ void codegen_c_program(ParserContext *ctx, ASTNode *node)
         visited = NULL;
         emit_protos(ctx, merged_funcs, &visited);
 
+        emit_global_lambda_protos(ctx);
         visited = NULL;
         emit_globals(ctx, merged_globals, &visited);
-        reload_collect_statics(ctx, merged_funcs);
+        reload_collect_statics(ctx, merged_globals, merged_funcs);
         emit_reload_statics(ctx);
 
         emit_impl_vtables(ctx);

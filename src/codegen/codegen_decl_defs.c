@@ -569,6 +569,67 @@ static char *reload_captures(const ASTNode *node)
     return out;
 }
 
+// The head of a lambda's function, up to its closing parenthesis; what follows it is returned.
+static char *emit_lambda_head(ParserContext *ctx, ASTNode *node, const char *name)
+{
+    // A return type or a parameter type nothing told is `void*`.
+    Type *void_pointer = type_new_ptr(type_new(TYPE_VOID));
+    Type *ret = node->type_info->inner;
+    char *after =
+        emit_function_head(ctx, (ret && ret->kind != TYPE_UNKNOWN) ? ret : void_pointer, name);
+
+    if (!node->lambda.is_bare)
+    {
+        EMIT(ctx, "void* _ctx");
+    }
+
+    for (int i = 0; i < node->lambda.count; i++)
+    {
+        if (!node->lambda.is_bare || i > 0)
+        {
+            EMIT(ctx, ", ");
+        }
+
+        Type *param = node->type_info->args[i];
+        emit_c_decl(ctx, (param && param->kind != TYPE_UNKNOWN) ? param : void_pointer,
+                    c_name(ctx, node->lambda.param_names[i]));
+    }
+    EMIT(ctx, ")");
+    return after;
+}
+
+// The C unit a lambda goes to. Split, it goes with the code that holds it: only that code names
+// it.
+static const char *lambda_unit(ParserContext *ctx, ASTNode *lambda)
+{
+    ASTNode *owner = lambda->lambda.owner;
+    return !owner                         ? program_unit(ctx)
+           : owner->kind == NODE_FUNCTION ? declaration_unit(ctx, owner)
+                                          : module_unit(ctx, owner->token.file);
+}
+
+void emit_global_lambda_protos(ParserContext *ctx)
+{
+    for (LambdaRef *cur = ctx->global_lambdas; cur; cur = cur->next)
+    {
+        ASTNode *node = cur->node, *owner = node->lambda.owner;
+        if (!owner || (owner->kind != NODE_VAR_DECL && owner->kind != NODE_CONST))
+        {
+            continue;
+        }
+        const char *unit = lambda_unit(ctx, node);
+        cg_use_unit(ctx, unit);
+        if (cg_unit_is_clean(ctx, unit))
+        {
+            continue;
+        }
+        char *after = emit_lambda_head(ctx, node, lambda_c_name(ctx, node));
+        EMIT(ctx, "%s;\n", after);
+        zfree(after);
+    }
+    cg_use_header(ctx);
+}
+
 void emit_lambda_defs(ParserContext *ctx)
 {
     LambdaRef *cur = ctx->global_lambdas;
@@ -577,11 +638,7 @@ void emit_lambda_defs(ParserContext *ctx)
     {
         ASTNode *node = cur->node;
         char *name = lambda_c_name(ctx, node);
-        // Split, it goes with the code that holds it: only that code names it.
-        ASTNode *owner = node->lambda.owner;
-        const char *unit = !owner                         ? program_unit(ctx)
-                           : owner->kind == NODE_FUNCTION ? declaration_unit(ctx, owner)
-                                                          : module_unit(ctx, owner->token.file);
+        const char *unit = lambda_unit(ctx, node);
         cg_use_unit(ctx, unit);
         if (cg_unit_is_clean(ctx, unit))
         {
@@ -651,29 +708,8 @@ void emit_lambda_defs(ParserContext *ctx)
             EMIT(ctx, "}\n\n");
         }
 
-        // A return type or a parameter type nothing told is `void*`.
-        Type *void_pointer = type_new_ptr(type_new(TYPE_VOID));
-        Type *ret = node->type_info->inner;
-        char *after =
-            emit_function_head(ctx, (ret && ret->kind != TYPE_UNKNOWN) ? ret : void_pointer, name);
-
-        if (!node->lambda.is_bare)
-        {
-            EMIT(ctx, "void* _ctx");
-        }
-
-        for (int i = 0; i < node->lambda.count; i++)
-        {
-            if (!node->lambda.is_bare || i > 0)
-            {
-                EMIT(ctx, ", ");
-            }
-
-            Type *param = node->type_info->args[i];
-            emit_c_decl(ctx, (param && param->kind != TYPE_UNKNOWN) ? param : void_pointer,
-                        c_name(ctx, node->lambda.param_names[i]));
-        }
-        EMIT(ctx, ")%s {\n", after);
+        char *after = emit_lambda_head(ctx, node, name);
+        EMIT(ctx, "%s {\n", after);
         zfree(after);
         emitter_indent(&ctx->cg.emitter);
 
