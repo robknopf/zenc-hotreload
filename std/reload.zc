@@ -337,7 +337,7 @@ raw {
     } ZrRoom;
 
     // A type that the manifests of several epochs have (struct ZrEpoch): how many, and a hash of
-    // it and of the types it holds. Its text is interned.
+    // it and of the types it holds (zr_deep). Its text is interned.
     typedef struct { ZcMfType t; unsigned uses; uint64_t deep; } ZrShared;
 
     // A version's manifest, copied (zr_mf_copy), with its rooms. An epoch's has its types in
@@ -6722,32 +6722,53 @@ raw {
         return zr_mix(h, 256);
     }
 
-    // A hash of the `i`th type of `m` and of every type it holds, never 0. `deep`: those known,
-    // by type, or 0.
-    static uint64_t zr_deep(const ZcManifest *m, unsigned i, uint64_t *deep, int depth)
+    // For each type of `m`, a hash of it and of the types it holds, to a few levels, never 0; or
+    // NULL. Hashes that differ say that the types do; the same hash doesn't say that what they
+    // hold further down is the same. It mustn't depend on which other types `m` has, nor on
+    // where one starts: a type can hold itself (in a Vec).
+    static uint64_t *zr_deep(const ZcManifest *m)
     {
-        if (deep[i] || depth > 64) return deep[i];
-        const ZcMfType *t = &m->types[i], *held;
+        enum { LEVELS = 3 };
+        unsigned n = m->ntypes;
+        uint64_t *own = (uint64_t *)calloc(3 * (size_t)n + 1, sizeof(*own));
+        if (!own) return NULL;
+        uint64_t *was = own + n, *now = was + n;
         char buf[256];
-        uint64_t h = zr_mix_text(zr_mix_text(14695981039346656037u, t->c_name), t->zc_name);
-        h = zr_mix(zr_mix(zr_mix(h, t->kind), t->size), t->align);
-        for (unsigned j = 0; j < t->nfields; j++)
+        for (unsigned i = 0; i < n; i++)
         {
-            const ZcMfField *f = &t->fields[j];
-            h = zr_mix(zr_mix(zr_mix(zr_mix_text(zr_mix_text(h, f->name), f->type), f->offset), f->size), f->bits);
-            if ((held = zr_mf_find(m, zr_mf_held(f->type, buf, sizeof buf))))
-                h = zr_mix(h, zr_deep(m, (unsigned)(held - m->types), deep, depth + 1));
+            const ZcMfType *t = &m->types[i];
+            uint64_t h = zr_mix_text(zr_mix_text(14695981039346656037u, t->c_name), t->zc_name);
+            h = zr_mix(zr_mix(zr_mix(h, t->kind), t->size), t->align);
+            for (unsigned j = 0; j < t->nfields; j++)
+            {
+                const ZcMfField *f = &t->fields[j];
+                h = zr_mix(zr_mix(zr_mix(zr_mix_text(zr_mix_text(h, f->name), f->type), f->offset), f->size), f->bits);
+            }
+            for (unsigned j = 0; j < t->nvariants; j++)
+            {
+                const ZcMfVariant *v = &t->variants[j];
+                h = zr_mix_text(zr_mix(zr_mix_text(h, v->name), (uint64_t)v->value), v->payload);
+            }
+            own[i] = now[i] = h;
         }
-        for (unsigned j = 0; j < t->nvariants; j++)
+        for (int level = 0; level < LEVELS; level++)
         {
-            const ZcMfVariant *v = &t->variants[j];
-            h = zr_mix_text(zr_mix(zr_mix_text(h, v->name), (uint64_t)v->value), v->payload);
-            if ((held = zr_mf_find(m, zr_mf_held(v->payload, buf, sizeof buf))))
-                h = zr_mix(h, zr_deep(m, (unsigned)(held - m->types), deep, depth + 1));
+            memcpy(was, now, n * sizeof(*was));
+            for (unsigned i = 0; i < n; i++)
+            {
+                const ZcMfType *t = &m->types[i], *held;
+                uint64_t h = own[i];
+                for (unsigned j = 0; j < t->nfields + t->nvariants; j++)
+                {
+                    const char *in = j < t->nfields ? t->fields[j].type : t->variants[j - t->nfields].payload;
+                    if ((held = zr_mf_find(m, zr_mf_held(in, buf, sizeof buf)))) h = zr_mix(h, was[held - m->types]);
+                }
+                if ((held = zr_mf_find(m, zr_vec_elem(t, buf, sizeof buf)))) h = zr_mix(h, was[held - m->types]);
+                now[i] = h;
+            }
         }
-        if ((held = zr_mf_find(m, zr_vec_elem(t, buf, sizeof buf))))
-            h = zr_mix(h, zr_deep(m, (unsigned)(held - m->types), deep, depth + 1));
-        return deep[i] = h ? h : 1;
+        for (unsigned i = 0; i < n; i++) own[i] = now[i] ? now[i] : 1;
+        return own;
     }
 
     // The type `t` of a copied manifest, which has none of it any more, or NULL.
@@ -6828,8 +6849,8 @@ raw {
         ZcManifest *m = v->im && v->im->mem ? zr_mf_part(v, 1) : NULL;
         if (!m) return;
         r->passed = NULL;
-        uint64_t *deep = (uint64_t *)calloc(m->ntypes + 1, sizeof(*deep)), hash = m->ntypes;
-        for (unsigned i = 0; deep && i < m->ntypes; i++) hash = zr_mix(hash, zr_deep(m, i, deep, 0));
+        uint64_t *deep = zr_deep(m), hash = m->ntypes;
+        for (unsigned i = 0; deep && i < m->ntypes; i++) hash = zr_mix(hash, deep[i]);
         struct ZrEpoch *e = NULL;
         for (unsigned i = r->nepochs; i-- > 0 && !e;)
             if (r->epochs[i]->hash == hash && zr_types_same(r->epochs[i]->m, m)) e = r->epochs[i];

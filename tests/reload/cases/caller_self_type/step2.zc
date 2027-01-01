@@ -1,0 +1,22 @@
+// A type that holds a Vec of itself. Version 2 changes its layout and version 3 puts it back, and
+// adds a type that holds such a Vec too: version 1's ask, still on its old code, gets version 3's
+// function, as the Node is the same.
+import "std/io.zc"
+import "std/mem.zc"
+import "std/vec.zc"
+struct Node { gold: i64; hp: int; kids: Vec<Node>; }
+struct State { made: int; asks: void*[4]; ptr: fn*(Node*) -> int; }
+fn ptr(n: Node*) -> int { return n.hp + 200; }
+fn ask(state: State*, m: int) -> int {
+    let n = Node{hp: 5, kids: Vec<Node>::new()};
+    let p = state.ptr(&n);
+    println(f"  ask of version 2: {p}");
+    return 0;
+}
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if state.made == 0 { state.ptr = ptr; }
+    if state.made < 2 { state.asks[state.made] = (void*)ask; state.made = state.made + 1; }
+    println("version 2");
+    for i in 0..state.made { ((fn*(State*) -> int)state.asks[i])(state); }
+}

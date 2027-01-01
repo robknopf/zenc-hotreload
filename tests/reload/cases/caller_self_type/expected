@@ -1,0 +1,11 @@
+--- step 1
+version 1
+  ask of version 1: 105
+--- step 2
+version 2
+  ask of version 1: 105
+  ask of version 2: 205
+--- step 3
+version 3
+  ask of version 1: 305
+  ask of version 3: 305
