@@ -658,6 +658,31 @@ This is best effort: what the crashed code did to the heap, to globals and to li
 the module leaves that library as the crash left it. A crash outside `call()` (in the
 host, or in module code it calls directly) is a crash, as without the Reloader.
 
+### The status, for a screen or a tool
+
+What the Reloader prints to the terminal a host can also ask for, to show it over the game or hand
+it to a tool that waits for its edit to take effect. `status()` says what became of the last save,
+and `message()` why it isn't running [`status_host.zc`]:
+
+| `ReloadStatus` | |
+|---|---|
+| `NONE` | nothing has been built yet |
+| `BUILDING` | zc is running for it (only with `background(true)`) |
+| `FAILED` | it didn't compile: `message()` is the compiler's errors |
+| `REFUSED` | it compiled, but can't replace the version running: `message()` says why; restart the program to use it |
+| `LOADED` | it is loaded, and no `call()` or `call_with()` has returned yet, so it isn't known to work |
+| `RUNNING` | a `call()` or `call_with()` of it ran to the end |
+| `CRASHED` | it crashed: `message()` says where |
+
+The message is the text printed, without colors: lines, each ending with a newline, good until the
+next `poll()`, `build()` or `call()`. It is empty once a version has loaded; while the next save
+builds, it is still that of the one before. Whether the module is paused is separate (`paused()`):
+after a crash, a save that doesn't compile is `FAILED`, and the module still paused.
+
+```zc
+if code.message()[0] != 0 { draw_text(code.message()); } // the host's own
+```
+
 ### What it tells you
 
 Each reload prints what changed, unless `verbose(false)`; `print_changes()` prints it on
@@ -1038,5 +1063,6 @@ offsets from the start of the struct.
 | `version()`, `kept()`, `refused()` | versions loaded, old ones still loaded (at most one), builds not loaded |
 | `call(f)`, `call_with(f, arg)` | call a function of the module, catching a crash in it (see "A crash in the new code"); false if it crashed or was skipped |
 | `crashes()` | crashes caught |
+| `status()`, `message()` | what became of the last save (a `ReloadStatus`), and why it isn't running (see "The status") |
 | `pause_on_crash(bool)`, `paused()` | whether calls are skipped after a crash until a new version loads (the default); whether they are now |
 | `free()` | the destructors, then every version released |

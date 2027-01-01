@@ -463,6 +463,9 @@ raw {
         int undoing;                 // in zr_roll_back, going from the version that crashed to
                                      // the one before: types_prev is the newer
         int broken;                  // crashed with nothing to go back to: calls are skipped
+        int status;                  // ZR_ST_*, but for a zc that runs (zr_status)
+        char *message;               // why, if it isn't running as saved; or NULL
+        int message_over;            // the next zr_say starts it anew
         int pause;                   // whether a crash pauses (zr_set_pause), and whether one has:
         int paused;                  // calls are skipped, until a version loads
         int crashes;
@@ -868,10 +871,51 @@ raw {
         return s;
     }
 
+    // ---- the status: what became of the last save ----------------------------------------
+
+    // (std/reload.zc's ReloadStatus has the same order)
+    enum { ZR_ST_NONE, ZR_ST_BUILDING, ZR_ST_FAILED, ZR_ST_REFUSED, ZR_ST_LOADED, ZR_ST_RUNNING, ZR_ST_CRASHED };
+
+    // Adds `text` to the message, which the first after zr_message_begin replaces: till then the
+    // one of the save before stays, to be shown while the next builds.
+    static void zr_note(ZrReloader *r, const char *text)
+    {
+        size_t have = r->message && !r->message_over ? strlen(r->message) : 0, len = strlen(text);
+        char *grown = (char *)realloc(r->message, have + len + 1);
+        if (!grown) return;
+        memcpy(grown + have, text, len + 1);
+        r->message = grown;
+        r->message_over = 0;
+    }
+
+    static void zr_message_begin(ZrReloader *r) { r->message_over = 1; }
+
+    // Says to stderr, after "reload: ", why the last save isn't running, and keeps it for message().
+    static void zr_say(ZrReloader *r, const char *fmt, ...)
+    {
+        va_list args;
+        va_start(args, fmt);
+        int len = vsnprintf(NULL, 0, fmt, args);
+        va_end(args);
+        char *text = len >= 0 ? (char *)malloc((size_t)len + 1) : NULL;
+        if (!text) return;
+        va_start(args, fmt);
+        vsnprintf(text, (size_t)len + 1, fmt, args);
+        va_end(args);
+        fprintf(stderr, "reload: %s", text);
+        zr_note(r, text);
+        free(text);
+    }
+
+    // What the program does meanwhile, after a build that isn't loaded.
+    static const char *zr_still(ZrReloader *r)
+    {
+        return !r->current.loaded ? "" : r->paused || r->broken ? "; still paused after a crash" : "; still running the previous version";
+    }
+
     static void zr_on_tcc_error(void *opaque, const char *msg)
     {
-        (void)opaque;
-        fprintf(stderr, "reload: tcc: %s\n", msg);
+        zr_say((ZrReloader *)opaque, "tcc: %s\n", msg);
     }
 
     static void zr_on_tcc_quiet(void *opaque, const char *msg)
@@ -5839,7 +5883,7 @@ raw {
         memset(v, 0, sizeof(*v));
         v->tcc = zr_tcc_new();
         if (!v->tcc) return -1;
-        tcc_set_error_func(v->tcc, NULL, own ? zr_on_tcc_error : zr_on_tcc_quiet);
+        tcc_set_error_func(v->tcc, r, own ? zr_on_tcc_error : zr_on_tcc_quiet);
         tcc_set_options(v->tcc, "-gdwarf");
         tcc_set_output_type(v->tcc, TCC_OUTPUT_OBJ);
         for (int i = 0; i < r->include_count; i++) tcc_add_include_path(v->tcc, r->includes[i]);
@@ -5875,7 +5919,7 @@ raw {
         if (!v->im && module_fault)
         {
             // What the module's C itself got wrong (a name nothing defines): as tcc reports it.
-            if (own) fprintf(stderr, "reload: tcc: %s\n", err);
+            if (own) zr_say(r, "tcc: %s\n", err);
             zr_version_delete(v);
             return -1;
         }
@@ -5883,7 +5927,7 @@ raw {
         {
             // (Not the module's fault: a relocation the loader doesn't know, no room left.
             // The version isn't loaded; the one running stays.)
-            if (own) fprintf(stderr, "reload: the Reloader can't load this version: %s\n", err);
+            if (own) zr_say(r, "the Reloader can't load this version: %s\n", err);
             zr_version_delete(v);
             return -1;
         }
@@ -5902,7 +5946,7 @@ raw {
         memset(v, 0, sizeof(*v));
         v->tcc = zr_tcc_new();
         if (!v->tcc) return -1;
-        tcc_set_error_func(v->tcc, NULL, own ? zr_on_tcc_error : zr_on_tcc_quiet);
+        tcc_set_error_func(v->tcc, r, own ? zr_on_tcc_error : zr_on_tcc_quiet);
         tcc_set_output_type(v->tcc, TCC_OUTPUT_MEMORY);
         for (int i = 0; i < r->include_count; i++) tcc_add_include_path(v->tcc, r->includes[i]);
         // libtcc can't give code compiled into memory thread-local storage (0.9.27 doesn't
@@ -7214,7 +7258,8 @@ raw {
         return NULL;
     }
 
-    static __thread int zr_stopped; // zr_no_body stopped the call
+    static __thread int zr_stopped;          // zr_no_body stopped the call
+    static __thread char zr_stopped_why[1024]; // and why
 
     // Called for a stub, from a caller none of its functions is right for: ends the call as a
     // crash in the version does.
@@ -7222,6 +7267,7 @@ raw {
     {
         fprintf(stderr, "reload: %s\n", why);
         fflush(stderr);
+        snprintf(zr_stopped_why, sizeof zr_stopped_why, "%s\n", why);
         zr_stopped = 1;
     #ifdef _WIN32
         RaiseException(EXCEPTION_ILLEGAL_INSTRUCTION, EXCEPTION_NONCONTINUABLE, 0, NULL);
@@ -8934,6 +8980,9 @@ raw {
     {
         r->crashes++;
         const char *how = zr_stopped ? "a call that no function is right for" : zr_sig_name(sig);
+        r->status = ZR_ST_CRASHED;
+        zr_message_begin(r);
+        if (zr_stopped) zr_note(r, zr_stopped_why);
         zr_stopped = 0;
         char looped[64];
     #ifdef ZR_CRASH_PLACE
@@ -8953,8 +9002,8 @@ raw {
             int was = r->version;
             zr_roll_back(r);
             r->paused = r->pause;
-            fprintf(stderr,
-                    "reload: version %d crashed (%s)%s; back to version %d%s. What the crashed code "
+            zr_say(r,
+                    "version %d crashed (%s)%s; back to version %d%s. What the crashed code "
                     "did to the heap, globals and libraries isn't undone. Fix and save to %s\n",
                     was, how, place, r->version, r->paused ? ", PAUSED: calls are skipped until a new version loads" : "",
                     r->paused ? "go on" : "try again");
@@ -8962,8 +9011,8 @@ raw {
         else
         {
             r->broken = 1;
-            fprintf(stderr,
-                    "reload: version %d crashed (%s)%s, with no version to go back to: calls to it "
+            zr_say(r,
+                    "version %d crashed (%s)%s, with no version to go back to: calls to it "
                     "are skipped until a new version loads. Fix and save\n",
                     r->version, how, place);
         }
@@ -8987,6 +9036,7 @@ raw {
             if (with_arg) ((void (*)(void *))fn)(arg);
             else ((void (*)(void))fn)();
             zr_guard = outer;
+            if (r->status == ZR_ST_LOADED) r->status = ZR_ST_RUNNING;
             return 1;
         }
         zr_guard = outer;
@@ -9006,6 +9056,7 @@ raw {
             if (with_arg) ((void (*)(void *))fn)(arg);
             else ((void (*)(void))fn)();
             zr_guard = outer;
+            if (r->status == ZR_ST_LOADED) r->status = ZR_ST_RUNNING;
     #ifdef ZR_CRASH_PLACE
             zr_guard_r = outer_r;
     #endif
@@ -9081,6 +9132,36 @@ raw {
         return again;
     }
 
+    // Where zc leaves a copy of the errors it prints (ZC_STDERR_COPY, which an older zc ignores).
+    static char *zr_errors_path(ZrReloader *r)
+    {
+        size_t len = strlen(r->c_file) + 64;
+        char *path = (char *)malloc(len);
+        if (path) snprintf(path, len, "%s.%d.errors", r->c_file, (int)getpid());
+        return path;
+    }
+
+    // Done with that copy: in the message, if `keep`.
+    static void zr_errors_take(ZrReloader *r, int keep)
+    {
+        char *path = zr_errors_path(r);
+        FILE *f = path && keep ? fopen(path, "r") : NULL;
+        if (f)
+        {
+            enum { MOST = 65536 };
+            char *text = (char *)malloc(MOST);
+            if (text)
+            {
+                text[fread(text, 1, MOST - 1, f)] = 0;
+                if (text[0]) zr_note(r, text);
+                free(text);
+            }
+            fclose(f);
+        }
+        if (path) remove(path);
+        free(path);
+    }
+
     // The command that runs zc on the source, or NULL. What it tells zc of the layouts of `lay` is
     // in the file `*told`, to be removed once zc ends (zr_told_drop), or NULL.
     static char *zr_zc_command(ZrReloader *r, ZrLayout *lay, char **told_file)
@@ -9100,7 +9181,7 @@ raw {
             strcat(incs, "\" ");
         }
         size_t len = strlen(r->zc) + strlen(r->source) + strlen(r->c_file) + incs_len +
-                     (r->zc_flags ? strlen(r->zc_flags) : 0) + strlen(r->c_file) + 128 + 4096; // + an absolute path
+                     (r->zc_flags ? strlen(r->zc_flags) : 0) + 2 * strlen(r->c_file) + 256 + 4096; // + an absolute path
         char *cmd = (char *)malloc(len);
         size_t lay_len = strlen(r->c_file) + 64;
         char *lay_file = (char *)malloc(lay_len), *lay_arg = (char *)malloc(lay_len + 16);
@@ -9121,8 +9202,16 @@ raw {
         if (told) snprintf(lay_arg, lay_len + 16, "--layout \"%s\" ", lay_file);
         // The source by its absolute path: zc then writes the C's #line directives with
         // absolute paths, which a debugger finds the .zc files by wherever it runs.
-        char *abs_source = zr_realpath(r->source);
-        snprintf(cmd, len,
+        char *abs_source = zr_realpath(r->source), *errors = zr_errors_path(r);
+        if (errors) remove(errors);
+    #ifdef _WIN32
+        const char *env = "set \"ZC_STDERR_COPY=%s\"&& ";
+    #else
+        const char *env = "ZC_STDERR_COPY=\"%s\" ";
+    #endif
+        int at = errors ? snprintf(cmd, len, env, errors) : 0;
+        free(errors);
+        snprintf(cmd + at, len - (size_t)at,
                  "\"%s\" transpile --reload -q %s%s%s \"%s\" -o \"%s\" 1>&2", r->zc, lay_arg, incs,
                  r->zc_flags ? r->zc_flags : "", abs_source ? abs_source : r->source, r->c_file);
         free(abs_source);
@@ -9231,6 +9320,7 @@ raw {
         if (!r->job) return;
         int rc;
         zr_job_ended(r->job, 1, &rc);
+        zr_errors_take(r, 0);
         zr_job_free(r->job);
         r->job = NULL;
     #else
@@ -9244,10 +9334,10 @@ raw {
     static int zr_make(ZrReloader *r, ZrLayout *lay, int rc, ZrVersion *next, double *zc_done)
     {
         zr_find_tcc_dir(r->zc);
+        zr_errors_take(r, rc != 0);
         if (rc != 0)
         {
-            fprintf(stderr, "reload: %s did not build%s\n", r->source,
-                    r->current.loaded ? "; still running the previous version" : "");
+            zr_say(r, "%s did not build%s\n", r->source, zr_still(r));
             return 0;
         }
         // (the C files it links, as built now: a later edit of one is a change for poll())
@@ -9293,8 +9383,7 @@ raw {
         }
         if (compiled != 0)
         {
-            fprintf(stderr, "reload: %s did not compile%s\n", r->c_file,
-                    r->current.loaded ? "; still running the previous version" : "");
+            zr_say(r, "%s did not compile%s\n", r->c_file, zr_still(r));
             return 0;
         }
         return 2;
@@ -9351,12 +9440,28 @@ raw {
         }
     }
 
+    // zr_mf_report, to stderr and the message.
+    static void zr_say_report(ZrReloader *r, const ZcManifest *was, const ZcManifest *now, int version)
+    {
+        char *text = NULL;
+        size_t len = 0;
+        FILE *f = zr_ms_open(&text, &len);
+        zr_mf_report(f ? f : stderr, was, now, version);
+        if (!f) return;
+        zr_ms_close(f);
+        if (text) fputs(text, stderr);
+        if (text) zr_note(r, text);
+        free(text);
+    }
+
     // Builds and loads a version: begun at `t0`, with the layouts of `lay` (freed). If `ran`, zc
     // has run, in the background, and ended with `rc`; if it must run again, it does so there.
     static int zr_build_with(ZrReloader *r, ZrLayout lay, double t0, int ran, int rc)
     {
         double t1 = t0;
         const char *where = ran ? " in the background" : "";
+        r->status = ZR_ST_FAILED; // until it loads
+        zr_message_begin(r);
 
         // The version as zc and tcc make it: again when a struct with reserved room needs another
         // layout than the version running gives it (once, unless a room is exactly full).
@@ -9401,26 +9506,27 @@ raw {
             if (zr_host_differs(nm, &ht, &mt))
             {
                 const char *name = zr_s(mt->zc_name ? mt->zc_name : mt->c_name);
-                const char *still = r->current.loaded ? "; still running the previous version" : "";
+                const char *still = zr_still(r);
                 if (zr_room(nm, mt->c_name))
-                    fprintf(stderr,
-                            "reload: %s has @reserve_for_reload in %s, and the program defines %s too, "
+                    zr_say(r,
+                            "%s has @reserve_for_reload in %s, and the program defines %s too, "
                             "without the reserved room, so it would read the module's wrong: this version is "
                             "not loaded. Take @reserve_for_reload off it, or keep the type to the module (the "
                             "program holding a void*)%s\n",
                             name, r->source, name, still);
                 else
                 {
-                    fprintf(stderr,
-                            "reload: %s is defined differently in the program and in %s, so this "
+                    zr_say(r,
+                            "%s is defined differently in the program and in %s, so this "
                             "version is not loaded (the program's -> the module's):\n",
                             name, r->source);
                     zr_mf_report_type(stderr, ht, mt);
-                    fprintf(stderr, "reload: build the program again with the module's type, or "
+                    zr_say(r, "build the program again with the module's type, or "
                                     "keep the type to the module (the program holding a void*)%s\n",
                             still);
                 }
                 r->refused++;
+                r->status = ZR_ST_REFUSED;
                 zr_mf_free(nm);
                 zr_version_delete(&next);
                 zr_store_settle(r, 0);
@@ -9437,13 +9543,14 @@ raw {
                 if (zr_mf_changed(r->types_now, nm, r->required[i], 0, NULL)) refused = i;
             if (refused >= 0)
             {
-                zr_mf_report(stderr, r->types_now, nm, r->version + 1);
-                fprintf(stderr,
-                        "reload: %s changed, so this version is not loaded: the running state "
-                        "can't be read as the new layout. Restart the program to use it; still "
-                        "running version %d\n",
-                        r->required[refused], r->version);
+                zr_say_report(r, r->types_now, nm, r->version + 1);
+                zr_say(r,
+                       "%s changed, so this version is not loaded: the running state "
+                       "can't be read as the new layout. Restart the program to use it; still "
+                       "%s version %d\n",
+                       r->required[refused], r->paused ? "paused at" : "running", r->version);
                 r->refused++;
+                r->status = ZR_ST_REFUSED;
             }
             if (refused >= 0)
             {
@@ -9465,16 +9572,17 @@ raw {
             if (wf) zr_ms_close(wf);
             if (problems)
             {
-                zr_mf_report(stderr, r->types_now, nm, r->version + 1);
-                fprintf(stderr,
-                        "reload: this version is not loaded: %s. Restart the program to use it; "
-                        "still running version %d\n",
-                        why ? why : "the state can't be moved", r->version);
+                zr_say_report(r, r->types_now, nm, r->version + 1);
+                zr_say(r,
+                       "this version is not loaded: %s. Restart the program to use it; "
+                       "still %s version %d\n",
+                       why ? why : "the state can't be moved", r->paused ? "paused at" : "running", r->version);
                 free(why);
                 zr_mf_free(nm);
                 zr_version_delete(&next);
                 zr_store_settle(r, 0);
                 r->refused++;
+                r->status = ZR_ST_REFUSED;
                 return 0;
             }
             free(why);
@@ -9485,14 +9593,15 @@ raw {
         // fail halfway): else it isn't loaded.
         if (next.im && zl_keep_room() < (size_t)next.im->nrefs * 16 + 65536)
         {
-            fprintf(stderr,
-                    "reload: this version is not loaded: the Reloader's kept memory is full (%zu KB "
+            zr_say(r,
+                    "this version is not loaded: the Reloader's kept memory is full (%zu KB "
                     "left). Restart the program to use it; still running version %d\n",
                     zl_keep_room() / 1024, r->version);
             zr_mf_free(nm);
             zr_version_delete(&next);
             zr_store_settle(r, 0);
             r->refused++;
+            r->status = ZR_ST_REFUSED;
             return 0;
         }
     #endif
@@ -9508,7 +9617,7 @@ raw {
             {
                 zr_version_delete(&next);
                 zr_store_settle(r, 0);
-                fprintf(stderr, "reload: out of memory; still running the previous version\n");
+                zr_say(r, "out of memory%s\n", zr_still(r));
                 return 0;
             }
             r->old = grown;
@@ -9524,6 +9633,9 @@ raw {
         // What undoing this reload would need (zr_call, after a crash in the new code).
         r->broken = 0;
         r->paused = 0;
+        r->status = ZR_ST_LOADED;
+        free(r->message);
+        r->message = NULL;
         r->can_roll_back = !first && keep_current;
         r->nfwd_before = r->nfwd;
         zr_store_before_drop(r);
@@ -9622,7 +9734,9 @@ raw {
     {
         ZrReloader *r = (ZrReloader *)h;
     #ifdef ZR_HOST_UCRT
-        fprintf(stderr, "reload: this program is built for a C runtime other than msvcrt "
+        r->status = ZR_ST_FAILED;
+        zr_message_begin(r);
+        zr_say(r, "this program is built for a C runtime other than msvcrt "
                         "(UCRT, most likely), and a module's code uses msvcrt (tcc's C library "
                         "on Windows): not loading %s. Build the program with an "
                         "msvcrt MinGW-w64 gcc, such as MSYS2's MINGW64 (not UCRT64).\n",
@@ -9663,6 +9777,7 @@ raw {
         if (ended < 0 || stale)
         {
             zr_job_free(j);
+            zr_errors_take(r, 0);
             if (ended > 0 && zr_job_begin(r)) return 0;
             return zr_build(r);
         }
@@ -9709,6 +9824,8 @@ raw {
     static void zr_set_time_limit(void *h, int ms) { ((ZrReloader *)h)->time_limit = ms > 0 ? ms : 0; }
 
     static void zr_set_background(void *h, int on) { ((ZrReloader *)h)->background = on; }
+    static int zr_status(void *h) { return ((ZrReloader *)h)->job ? ZR_ST_BUILDING : ((ZrReloader *)h)->status; }
+    static const char *zr_message(void *h) { return ((ZrReloader *)h)->message ? ((ZrReloader *)h)->message : ""; }
     static int zr_building(void *h) { return ((ZrReloader *)h)->job != NULL; }
 
     // A name the host looks up is a function it will call, with the state it keeps.
@@ -9786,6 +9903,7 @@ raw {
         ZrReloader *r = (ZrReloader *)h;
         if (!r) return;
         zr_job_drop(r);
+        free(r->message);
         zr_version_call(&r->current, "_zc_module_fini");
         for (int i = 0; i < r->old_count; i++) zr_version_delete(&r->old[i]);
         free(r->old);
@@ -9893,6 +10011,27 @@ extern fn zr_call(h: void*, f: void*, arg: void*, with_arg: c_int) -> c_int;
 extern fn zr_crashes(h: void*) -> c_int;
 extern fn zr_set_pause(h: void*, on: c_int);
 extern fn zr_paused(h: void*) -> c_int;
+extern fn zr_status(h: void*) -> c_int;
+extern fn zr_message(h: void*) -> const char*;
+
+/// What became of the last save (Reloader.status).
+@derive(Eq)
+enum ReloadStatus {
+    /// Nothing has been built yet.
+    NONE,
+    /// zc is running for it, in the background.
+    BUILDING,
+    /// It didn't compile.
+    FAILED,
+    /// It compiled, but can't replace the version running: restart the program to use it.
+    REFUSED,
+    /// It is loaded, and no call() or call_with() of it has returned yet.
+    LOADED,
+    /// It is loaded, and a call() or call_with() of it ran to the end.
+    RUNNING,
+    /// It crashed: see paused().
+    CRASHED,
+}
 
 /// A module rebuilt from Zen C source and reloaded into this process. See the top of
 /// std/reload.zc.
@@ -9990,6 +10129,24 @@ impl Reloader {
     /// starts again at each poll(), and waiting doesn't count. The first version has no limit.
     /// x86-64 Linux only, and not with a debugger on the program when it first reloads.
     fn time_limit(self, ms: int) { zr_set_time_limit(self.handle, ms); }
+
+    /// What became of the last save, for a host or a tool to show or wait for. message() says why.
+    fn status(self) -> ReloadStatus {
+        let s = (int)zr_status(self.handle);
+        if s == 1 { return ReloadStatus::BUILDING; }
+        if s == 2 { return ReloadStatus::FAILED; }
+        if s == 3 { return ReloadStatus::REFUSED; }
+        if s == 4 { return ReloadStatus::LOADED; }
+        if s == 5 { return ReloadStatus::RUNNING; }
+        if s == 6 { return ReloadStatus::CRASHED; }
+        return ReloadStatus::NONE;
+    }
+
+    /// Why the last save isn't running: the compiler's errors, what wasn't loaded and why, or where
+    /// it crashed, as printed but without colors. Lines, each ending with a newline; "" once a
+    /// version has loaded. While the next save builds, it is still that of the one before. Good
+    /// until the next poll(), build(), call() or call_with().
+    fn message(self) -> const char* { return zr_message(self.handle); }
 
     /// True while zc runs in the background for a change poll() saw.
     fn building(self) -> bool { return zr_building(self.handle) != 0; }

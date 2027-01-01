@@ -1,0 +1,137 @@
+// The reload tests' check of Reloader.status() and message(), on std/reload.zc.
+//
+// Usage: status_host ZC WORK_DIR [background]
+//
+// Writes a module in WORK_DIR, and saves it again and again: as it should be, with an error, with
+// a crash, with a change that can't be loaded. After each it checks what the Reloader says of it.
+
+import "std/reload.zc"
+
+include <stdio.h>
+include <stdlib.h>
+include <string.h>
+include <unistd.h>
+
+raw {
+    static char source[4096];
+    static int wrong;
+
+    // Saves the module: `before` app_frame, its parameters and its body.
+    static void put(const char *before, const char *params, const char *body)
+    {
+        usleep(20000); // so each write has a newer modification time than the last
+        FILE *f = fopen(source, "w");
+        if (!f) { fprintf(stderr, "status_host: can't write %s\n", source); exit(2); }
+        fprintf(f, "let count: int;\n%s\n@link_name(\"app_frame\")\nfn app_frame(%s) { count = count + 1; %s }\n",
+                before, params, body);
+        fclose(f);
+    }
+
+    static void fail(const char *what, int status, int paused, const char *message)
+    {
+        printf("FAIL %s: status %d, paused %d, message: %s\n", what, status, paused, message);
+        wrong = 1;
+    }
+
+    // `says`: what the message has in it; "" if there must be none.
+    static int says_so(const char *message, const char *says)
+    {
+        return says[0] ? strstr(message, says) && !strchr(message, 27) : !message[0];
+    }
+}
+extern let source: char*;
+extern let wrong: int;
+extern fn put(before: const char*, params: const char*, body: const char*);
+extern fn fail(what: const char*, status: int, paused: int, message: const char*);
+extern fn says_so(message: const char*, says: const char*) -> int;
+
+let in_background: bool = false;
+
+fn check(code: Reloader*, what: const char*, status: ReloadStatus, paused: bool, says: const char*) {
+    if code.status() == status && code.paused() == paused && says_so(code.message(), says) != 0 { return; }
+    fail(what, zr_status(code.handle), (int)code.paused(), code.message());
+}
+
+// Polls until zc is done with the save. Meanwhile the message is the one there was.
+fn reload(code: Reloader*) {
+    let before = strdup(code.message());
+    if !code.poll() && in_background {
+        if !(code.status() == ReloadStatus::BUILDING) || strcmp(code.message(), before) != 0 {
+            fail("while building", zr_status(code.handle), (int)code.paused(), code.message());
+        }
+        for _ in 0..4000 {
+            if code.poll() || !code.building() { break; }
+            usleep(5000);
+        }
+    }
+    free(before);
+}
+
+fn frame(code: Reloader*) -> bool {
+    let f: fn*() = code.symbol("app_frame");
+    return code.call(f);
+}
+
+fn main(argc: int, argv: char**) -> int {
+    if argc < 3 { return 2; }
+    let c_file: char[4096];
+    snprintf(source, 4096, "%s/app.zc", argv[2]);
+    snprintf(c_file, 4096, "%s/module.c", argv[2]);
+    in_background = argc > 3;
+
+    let code = Reloader::new(source, c_file);
+    code.set_zc(argv[1]);
+    code.background(in_background);
+    check(&code, "before the first build", ReloadStatus::NONE, false, "");
+
+    put("", "", "let x: int = ;");
+    code.build();
+    check(&code, "a first version with an error", ReloadStatus::FAILED, false, "app.zc:4:");
+    put("", "", "");
+    reload(&code);
+    check(&code, "the first version", ReloadStatus::LOADED, false, "");
+    frame(&code);
+    check(&code, "its first frame", ReloadStatus::RUNNING, false, "");
+
+    put("", "", "let x: int = ;");
+    reload(&code);
+    check(&code, "an error", ReloadStatus::FAILED, false, "error: ");
+    check(&code, "its line", ReloadStatus::FAILED, false, "app.zc:4:");
+    frame(&code); // (the version before's)
+    check(&code, "a frame after it", ReloadStatus::FAILED, false, "still running the previous version");
+    put("", "", "count = 2;");
+    reload(&code);
+    check(&code, "the error fixed", ReloadStatus::LOADED, false, "");
+    frame(&code);
+    check(&code, "a frame of it", ReloadStatus::RUNNING, false, "");
+
+    put("extern fn nowhere() -> int;", "", "count = nowhere();");
+    reload(&code);
+    check(&code, "a function nothing defines", ReloadStatus::FAILED, false, "nowhere");
+
+    put("", "x: int", "count = x;");
+    reload(&code);
+    check(&code, "a parameter the host doesn't pass", ReloadStatus::REFUSED, false, "app_frame");
+
+    put("", "", "let p: int* = NULL; *p = 1;");
+    reload(&code);
+    check(&code, "a crash to come", ReloadStatus::LOADED, false, "");
+    if frame(&code) { fail("the crash", 0, 0, "it didn't"); }
+    check(&code, "a crash", ReloadStatus::CRASHED, true, " crashed (");
+    put("", "", "let x: int = ;");
+    reload(&code);
+    check(&code, "an error while paused", ReloadStatus::FAILED, true, "still paused");
+    put("", "", "count = 3;");
+    reload(&code);
+    frame(&code);
+    check(&code, "the crash fixed", ReloadStatus::RUNNING, false, "");
+
+    put("", "", "let p: int* = NULL; *p = 1;");
+    reload(&code);
+    frame(&code);
+    code.pause_on_crash(false);
+    frame(&code);
+    check(&code, "the version before, running on", ReloadStatus::CRASHED, false, " crashed (");
+    code.free();
+    return wrong;
+}

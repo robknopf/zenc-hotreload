@@ -260,6 +260,29 @@ def run_all(zc, work):
             failed += 1
             failed_names.append('say')
 
+    # Reloader.status() and message(): tests/reload/status_host.zc, zc in the background too.
+    if OWN_LOADER:
+        d = os.path.join(work, 'status')
+        os.makedirs(d)
+        st_host = os.path.join(work, 'status_host' + EXE)
+        log, out_path = os.path.join(d, 'build.log'), os.path.join(d, 'out')
+        ok = build(zc, os.path.join(ROOT, 'tests', 'reload', 'status_host.zc'), st_host, flags, log)
+        if ok:
+            with open(out_path, 'w') as out:
+                for how in [[], ['background']] if not WINDOWS else [[]]:
+                    ok = run([st_host, zc, d] + how, timeout=60, stdout=out, stderr=subprocess.STDOUT) == 0 and ok
+            left = [n for n in os.listdir(d) if n.endswith('.errors')]
+            ok = ok and not left
+        if ok:
+            print('  [PASS] status (what became of each save, and why)')
+            passed += 1
+        else:
+            print('  [FAIL] status')
+            text = ''.join(open(p, errors='replace').read() for p in (log, out_path) if os.path.exists(p))
+            print(indented(text, '      ', 40), end='')
+            failed += 1
+            failed_names.append('status')
+
     # The host's own types against the module's: tests/reload/host_types_host.zc.
     d = os.path.join(work, 'host_types')
     os.makedirs(d)

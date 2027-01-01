@@ -45,8 +45,51 @@ static void strip_ansi_codes(char *str)
     *write_ptr = '\0';
 }
 
+// With ZC_STDERR_COPY naming a file, what goes to stderr is added to it too, without colors:
+// for a program that runs zc and shows its errors itself, as std/reload.zc's Reloader does.
+static void copy_stderr(const char *format, va_list args)
+{
+    static FILE *copy;
+    static int opened;
+    if (!opened)
+    {
+        opened = 1;
+        const char *path = getenv("ZC_STDERR_COPY");
+        if (path && *path)
+        {
+            copy = fopen(path, "a");
+        }
+    }
+    if (!copy)
+    {
+        return;
+    }
+    va_list again;
+    va_copy(again, args);
+    int len = vsnprintf(NULL, 0, format, again);
+    va_end(again);
+    char *text = len > 0 ? malloc((size_t)len + 1) : NULL;
+    if (!text)
+    {
+        return;
+    }
+    vsnprintf(text, (size_t)len + 1, format, args);
+    strip_ansi_codes(text);
+    fputs(text, copy);
+    fflush(copy);
+    zfree(text);
+}
+
 int zvfprintf(FILE *stream, const char *format, va_list args)
 {
+    if (stream == stderr)
+    {
+        va_list copied;
+        va_copy(copied, args);
+        copy_stderr(format, copied);
+        va_end(copied);
+    }
+
     int should_strip = !isatty(fileno(stream));
 
     if (!should_strip)
