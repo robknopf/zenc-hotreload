@@ -237,13 +237,13 @@ def run_all(zc, work):
             with open(err_path, errors='replace') as e:
                 parts = e.read().split('--- ')[1:]
             want = [
-                ('the module', ['!made from it', '!not run again']),
+                ('the module', ['reload: version 2 is running\n', '!made from it', '!not run again']),
                 ('a file it imports', ['!made from it', '!not run again']),
                 ('the program', ["/program.zc changed, and ", "isn't made from it", '!/app.zc changed, and']),
                 ('the set-up', ['changed, but not run again: app_init, which the program called once',
                                 '!made from it']),
                 ('the frame', ['!made from it', '!not run again']),
-                ('a crash', ['/part.zc:1, in part; back to version 6, PAUSED: calls are skipped', '!made from it']),
+                ('a crash', ['reload: version 7 of ', '!is running', '/part.zc:1, in part; back to version 6, PAUSED: calls are skipped', '!made from it']),
             ]
             ok = ok and len(parts) == len(want)
             for (name, lines), part in zip(want, parts):

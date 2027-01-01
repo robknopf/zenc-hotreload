@@ -9018,6 +9018,13 @@ raw {
         }
     }
 
+    // The first call of a version that ran to the end: only now is it known to work.
+    static void zr_proven(ZrReloader *r)
+    {
+        r->status = ZR_ST_RUNNING;
+        if (r->verbose) fprintf(stderr, "reload: version %d is running\n", r->version);
+    }
+
     // Calls `fn` (with `arg`, if `with_arg`) so that a crash in it doesn't end the program.
     // 1 if it ran to the end; 0 if it crashed or was skipped (look up symbols again).
     static int zr_call(void *h, void *fn, void *arg, int with_arg)
@@ -9036,7 +9043,7 @@ raw {
             if (with_arg) ((void (*)(void *))fn)(arg);
             else ((void (*)(void))fn)();
             zr_guard = outer;
-            if (r->status == ZR_ST_LOADED) r->status = ZR_ST_RUNNING;
+            if (r->status == ZR_ST_LOADED) zr_proven(r);
             return 1;
         }
         zr_guard = outer;
@@ -9056,7 +9063,7 @@ raw {
             if (with_arg) ((void (*)(void *))fn)(arg);
             else ((void (*)(void))fn)();
             zr_guard = outer;
-            if (r->status == ZR_ST_LOADED) r->status = ZR_ST_RUNNING;
+            if (r->status == ZR_ST_LOADED) zr_proven(r);
     #ifdef ZR_CRASH_PLACE
             zr_guard_r = outer_r;
     #endif
@@ -10070,7 +10077,8 @@ impl Reloader {
     /// Past this, the oldest are freed; 0 frees each as soon as its reload can't be undone.
     fn keep_old_heap(self, bytes: usize) { zr_set_keep_old_heap(self.handle, bytes); }
 
-    /// Print a line for each version loaded (the default) or not. Errors are always printed.
+    /// Print a line for each version loaded, and another once a call() or call_with() of it has run
+    /// to the end (the default), or not. Errors are always printed.
     fn verbose(self, on: bool) { zr_set_verbose(self.handle, on ? 1 : 0); }
 
     /// tcc's directory (with its include/ and lib/), if libtcc doesn't find it itself: it

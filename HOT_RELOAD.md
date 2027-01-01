@@ -95,6 +95,7 @@ It prints a line twice a second. Leave it running, open `game.zc` in an editor, 
 frame 4: hello
 reload: game.zc changed, rebuilding
 reload: version 2 of game.zc loaded (zc 27 ms, tcc 8 ms, reload 5.8 ms)
+reload: version 2 is running
 reload: 1 old version kept loaded (863 KB)
 frame 5: hello, edited while running
 ```
@@ -694,7 +695,12 @@ reload: changes in version 2:
 reload:   GameState: size 256 -> 260 bytes, lives_bonus added at byte 8, 14 fields shifted down 4 bytes (rock_prefabs to ship)
 reload:   globals: game's type GameState changed
 reload: moved the globals: game.lives_bonus added
+reload: version 2 is running
 ```
+
+`loaded` says the new code is in place, not that it works. `version N is running` comes once a
+`call()` or `call_with()` of it has run to the end; if it crashes first, the crash is printed
+instead [`say_host.zc`]. A host that calls the module only directly never gets that line.
 
 The lines:
 
