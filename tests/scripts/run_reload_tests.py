@@ -107,17 +107,27 @@ def run_all(zc, work):
 
     passed = failed = xfail = xpass = skipped = 0
     failed_names = []
-    for name in sorted(os.listdir(CASES)):
+    # Those with reserved room a second time with zc in the background (it can take two runs of
+    # zc to load them); all of them with RELOAD_TEST_BACKGROUND set. On a copy: the host saves it.
+    names = sorted(n for n in os.listdir(CASES) if os.path.isdir(os.path.join(CASES, n)))
+    everything = bool(os.environ.get('RELOAD_TEST_BACKGROUND'))
+    runs = [(n, everything) for n in names]
+    if not WINDOWS and not everything:
+        runs += [(n, True) for n in names if n.startswith('reserved_room')]
+    for name, background in runs:
         case = os.path.join(CASES, name)
-        if not os.path.isdir(case):
-            continue
+        if background:
+            case = shutil.copytree(case, os.path.join(work, 'background', name))
+            name += ' (background)'
         has = lambda f: os.path.exists(os.path.join(case, f))
         if not OWN_LOADER and has('loader-only'):
             skipped += 1
             continue
-        d = os.path.join(work, name)
+        d = os.path.join(work, name.replace(' (background)', '.background'))
         os.makedirs(d)
         env = dict(os.environ)
+        if background:
+            env['RELOAD_TEST_BACKGROUND'] = '1'
         if has('env'):  # NAME=VALUE lines for its host (ZC_RELOAD_SPACE_KB, ...)
             with open(os.path.join(case, 'env')) as f:
                 for line in f:
@@ -172,14 +182,16 @@ def run_all(zc, work):
     ok = build(zc, os.path.join(ROOT, 'tests', 'reload', 'poll_host.zc'), poll_host, flags, log)
     if ok:
         with open(out_path, 'w') as out:
-            ok = run([poll_host, zc, d], timeout=60, stdout=out, stderr=subprocess.STDOUT) == 0
-            if ok:
+            ways = [{}, {'ZC_RELOAD_SCAN': '1'}]
+            if not WINDOWS:
+                ways += [{'POLL_BACKGROUND': '1'}, {'POLL_BACKGROUND': '1', 'ZC_RELOAD_SCAN': '1'}]
+            for way in ways:
                 shutil.rmtree(os.path.join(d, 'mod'), ignore_errors=True)
                 out.flush()
-                ok = run([poll_host, zc, d], timeout=60, env=dict(os.environ, ZC_RELOAD_SCAN='1'),
-                         stdout=out, stderr=subprocess.STDOUT) == 0
+                ok = ok and run([poll_host, zc, d], timeout=60, env=dict(os.environ, **way),
+                                stdout=out, stderr=subprocess.STDOUT) == 0
     if ok:
-        print('  [PASS] poll (inotify, and scanning)')
+        print('  [PASS] poll (inotify, and scanning; zc waited for, and in the background)')
         passed += 1
     else:
         print('  [FAIL] poll')

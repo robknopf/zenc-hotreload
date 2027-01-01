@@ -4,6 +4,9 @@ The most significant changes of each release. Every change is listed in the [ful
 
 ## 0.5.3 (WIP)
 
+### Features
+- `std/reload.zc`: with `code.background(true)`, `poll()` does not wait for zc. The program runs on while zc does, and stops only for tcc and the reload, when a later `poll()` finds zc ended. `code.building()` says whether zc is running. `poll()` waits for zc unless told otherwise, and on Windows always.
+
 ### Fixes
 - A global can hold a closure, a tuple or an array of values that need dropping: `let f: fn(int) -> int;` with `f = fn(x: int) -> int { return x + k; };` in a function did not build (`__z_drop_flag_f` undeclared), nor did a global whose value is a closure (`let f: fn(int) -> int = fn(x: int) -> int { return x + 1; };`, its function undeclared). Assigning to one drops what it held, as for a struct. With `--reload`, whether a global holds a value to drop is kept with it: after a reload, assigning to one that had been moved out of dropped its old value a second time.
 - A pointer to const can point elsewhere: `let s: const char* = "a"; s = "bc";`, `p = p + 1` and `p += 1` on a `const char*` parameter. It was the error "Cannot assign to const variable", though `p++` was accepted: zc read the `const` of `const char*` as the variable's, where C and the generated code read it as the chars'. What it points to is still not written through it: `zc check` reports `p[0] = c`, `p.id = 1`, `*p = c`, `s.p[0] = c` and `p[0]++` as "Cannot write through 'p', a pointer to const" (in a build it is a warning until 0.6, and the C compiler rejects the write). A variable that takes its type from a `const char*` (`let t = p;`) is a `const char*` too, as one taken from a C function's `const char*` already was; it was a `char*`, with a warning from the C compiler. [#644](https://github.com/zenc-lang-ce/zenc/issues/644)

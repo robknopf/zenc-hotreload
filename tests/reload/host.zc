@@ -128,6 +128,29 @@ fn read_word(case_dir: const char*, name: const char*, out: char*) -> bool {
     return true;
 }
 
+// The version of `source`, loaded: by build(), or, with RELOAD_TEST_BACKGROUND set, as a game gets
+// it after the first: saved (written again as it is) and found by poll(), zc in the background.
+fn next_version(code: Reloader*, source: const char*, first: bool) -> bool {
+    if first || getenv("RELOAD_TEST_BACKGROUND") == NULL { return code.build(); }
+    code.background(true);
+    usleep(20000); // so it has a newer modification time than the last
+    let text = (char*)malloc(1048576);
+    let f = fopen(source, "rb");
+    let got = fread(text, 1, 1048576, f);
+    fclose(f);
+    f = fopen(source, "wb");
+    fwrite(text, 1, got, f);
+    fclose(f);
+    free(text);
+    if code.poll() || !code.building() { println("(not built in the background)"); return false; }
+    let loaded = false;
+    while !loaded && code.building() {
+        usleep(1000);
+        loaded = code.poll();
+    }
+    return loaded;
+}
+
 fn main(argc: int, argv: char**) -> int {
     if argc < 4 {
         fprintf(stderr, "usage: host ZC CASE_DIR WORK_DIR [--delete-old]\n");
@@ -185,7 +208,7 @@ fn main(argc: int, argv: char**) -> int {
         if !exists(source) { break; }
         println(f"--- step {n}");
         code.set_source(source);
-        if code.build() {
+        if next_version(&code, source, n == 1) {
             step = code.symbol("reload_step"); // a void* converts to a function pointer
             if step == NULL { fprintf(stderr, "host: step%d.zc has no reload_step\n", n); }
             if print_name[0] != 0 { print_type(code.manifest(), print_name); }

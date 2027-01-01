@@ -120,6 +120,21 @@ raw {
         return n;
     }
 }
+raw {
+    #ifndef _WIN32
+    #include <signal.h>
+    #include <sys/wait.h>
+    static void zc_reap(int sig)
+    {
+        (void)sig;
+        while (waitpid(-1, NULL, WNOHANG) > 0) {}
+    }
+    static void reap_children(int on) { signal(SIGCHLD, on ? zc_reap : SIG_DFL); }
+    #else
+    static void reap_children(int on) { (void)on; }
+    #endif
+}
+extern fn reap_children(on: c_int);
 extern fn registered(p: void*) -> c_int;
 extern fn make_dir(path: const char*);
 extern fn replace_file(from: const char*, to: const char*);
@@ -135,7 +150,83 @@ extern fn linking_src(out: char*, n: usize, outside: const char*);
 fn poll_now(code: Reloader*) -> bool {
     let scan = getenv("ZC_RELOAD_SCAN");
     if (scan != NULL && scan[0] != 0) || !on_linux() { usleep(250000); }
-    return code.poll();
+    let loaded = code.poll();
+    // zc in the background: until what it made is loaded, or isn't.
+    while !loaded && code.building() {
+        usleep(1000);
+        loaded = code.poll();
+    }
+    return loaded;
+}
+
+fn in_background() -> bool { return getenv("POLL_BACKGROUND") != NULL; }
+
+// background(true): what the host sees while zc runs.
+fn check_background(zc: const char*, main_zc: const char*, c_file: const char*, work: const char*) {
+    let src: char[512];
+    module_src(src, 512, 1);
+    put(main_zc, src);
+    let code = Reloader::new(main_zc, c_file);
+    code.set_zc(zc);
+    code.verbose(false);
+    code.background(true);
+    check("background: build() still waits", code.build() && !code.building(), true);
+    let value: fn*() -> int = code.symbol("poll_value");
+    check("nothing changed (first poll)", code.poll() || code.building(), false);
+
+    module_src(src, 512, 2);
+    put(main_zc, src);
+    usleep(250000); // (scanning: until the next is due)
+    check("the poll that sees a change doesn't load it", code.poll(), false);
+    check("zc runs", code.building(), true);
+    check("and the old code too", value() == 1, true);
+    // Saved again meanwhile: whichever zc read, the last save is what runs in the end.
+    module_src(src, 512, 3);
+    put(main_zc, src);
+    while code.poll() || code.building() { usleep(1000); }
+    poll_now(&code);
+    value = code.symbol("poll_value");
+    check("a save while zc runs isn't lost", value() == 3, true);
+
+    put(main_zc, "fn broken( {{\n");
+    check("a build error loads nothing", poll_now(&code), false);
+    check("and isn't tried again", code.building(), false);
+    check("the old code runs on", value() == 3, true);
+    module_src(src, 512, 4);
+    put(main_zc, src);
+    check("fixed", poll_now(&code), true);
+
+    // build() while zc runs: it takes its place.
+    module_src(src, 512, 5);
+    put(main_zc, src);
+    usleep(250000);
+    code.poll();
+    check("zc runs", code.building(), true);
+    check("build() meanwhile", code.build(), true);
+    value = code.symbol("poll_value");
+    check("loads the version", value() == 5 && !code.building(), true);
+    check("once", poll_now(&code), false);
+
+    // A program that waits for all its children takes zc's status.
+    reap_children(1);
+    module_src(src, 512, 6);
+    put(main_zc, src);
+    usleep(250000);
+    code.poll();
+    check("zc runs", code.building(), true);
+    usleep(1000000); // (ended, and waited for)
+    reap_children(0);
+    check("zc waited for by the program", code.poll(), true);
+    value = code.symbol("poll_value");
+    check("loads all the same", value() == 6, true);
+
+    module_src(src, 512, 7);
+    put(main_zc, src);
+    usleep(250000);
+    code.poll();
+    check("zc runs", code.building(), true);
+    code.free();
+    check("free() meanwhile leaves no file", files_left(work) == 0, true);
 }
 
 fn check(what: const char*, got: bool, want: bool) {
@@ -163,11 +254,13 @@ fn main(argc: int, argv: char**) -> int {
     snprintf(main_zc, 4096, "%s/main.zc", dir);
     snprintf(c_file, 4096, "%s/module.c", argv[2]);
 
+    if in_background() { check_background(argv[1], main_zc, c_file, argv[2]); }
     module_src(src, 512, 1);
     put(main_zc, src);
     let code = Reloader::new(main_zc, c_file);
     code.set_zc(argv[1]);
     code.verbose(false);
+    code.background(in_background());
     if !code.build() { println("FAIL the module does not build"); return 1; }
     let value: fn*() -> int = code.symbol("poll_value");
 
@@ -258,6 +351,7 @@ fn main(argc: int, argv: char**) -> int {
     let inside = Reloader::new(main_zc, c_file);
     inside.set_zc(argv[1]);
     inside.verbose(false);
+    inside.background(in_background());
     if !inside.build() { println("FAIL the module does not build (its C inside)"); return 1; }
     check("its own C file written in the directory", poll_now(&inside), false);
     if !inside.build() { println("FAIL the module does not build again (its C inside)"); return 1; }

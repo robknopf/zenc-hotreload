@@ -196,6 +196,12 @@ fn main() -> int {
   seen up to that much later). `ZC_RELOAD_SCAN=1` in the environment makes it scan on
   Linux too, to test that. A header outside the directory that only the module's Zen C
   includes isn't watched: `watch()` a directory above both.
+- With `background(true)`, `poll()` doesn't wait for zc, most of the time a reload takes: the
+  poll that sees a change starts it and returns false, and a later one, once zc has ended,
+  compiles the C, loads the version and returns true. The program stops for that last part
+  only. It is for a host that polls all the time, as a game does each frame; `building()` is
+  true meanwhile. A save while zc runs is built next. `build()` always waits, and so does
+  `poll()` on Windows [`poll_host.zc`].
 - The zc that `build()` and `poll()` run is the one that compiled the host: the host
   knows it from where its C compiler found zc's tcc directory, so no zc need be on PATH,
   and a host built by one zc isn't rebuilt by another [`default_zc`]. `ZC` in the
@@ -991,6 +997,7 @@ offsets from the start of the struct.
 | `require_same(type)` | refuse a version that changes `type` |
 | `check_host_types(bool)` | compare each version's types with the host's of the same name (the default), or not |
 | `build()`, `poll()` | build now; build if a watched file changed. True if a new version loaded |
+| `background(bool)`, `building()` | `poll()` leaves zc to run in the background (not the default); whether it does now |
 | `symbol(name)` | an address in the version loaded now (for a function, its stub, which follows its name) |
 | `print_changes()`, `type_changed(type)` | what the last reload changed |
 | `manifest()` | the current version's `const ZcManifest*` |

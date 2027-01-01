@@ -85,6 +85,7 @@ import "./reload_heap.zc"
 
 raw {
     #include <dirent.h>
+    #include <errno.h>
     #include <stdarg.h>
     #include <stdint.h>
     #include <stdio.h>
@@ -101,6 +102,8 @@ raw {
     #include <psapi.h>
     #include <malloc.h>
     #else
+    #include <spawn.h>
+    #include <sys/wait.h>
     #include <sys/mman.h>
     #include <dlfcn.h>
     #endif
@@ -543,6 +546,9 @@ raw {
         size_t nheap_gens, heap_gens_cap, heap_kept;
         size_t keep_old_heap; // keep_old_heap(): the bytes of old blocks kept; 0: none
         int heap_cap_said;    // the first time the limit freed old blocks was said
+        int background;       // background(): poll() doesn't wait for zc
+        int again;            // a file changed while zc ran: poll() builds again
+        struct ZrJob *job;    // zc running for poll() ("zc in the background"), or NULL
     } ZrReloader;
 
     static char *zr_strdup(const char *s)
@@ -8607,17 +8613,17 @@ raw {
         return again;
     }
 
-    // Runs zc on the source, telling it the layouts of `lay`, and compiles its C into `next`: 2,
-    // or 0 if either fails (the errors are printed), or 1 if it is to be done again, with what
-    // `lay` says now. `zc_done`: when zc was.
-    static int zr_make(ZrReloader *r, ZrLayout *lay, ZrVersion *next, double *zc_done)
+    // The command that runs zc on the source, or NULL. What it tells zc of the layouts of `lay` is
+    // in the file `*told`, to be removed once zc ends (zr_told_drop), or NULL.
+    static char *zr_zc_command(ZrReloader *r, ZrLayout *lay, char **told_file)
     {
+        *told_file = NULL;
         // The include directories go to zc too: it reads the module's C headers (to know the
         // names they declare) with them.
         size_t incs_len = 1;
         for (int i = 0; i < r->include_count; i++) incs_len += strlen(r->includes[i]) + 6;
         char *incs = (char *)malloc(incs_len);
-        if (!incs) return 0;
+        if (!incs) return NULL;
         incs[0] = 0;
         for (int i = 0; i < r->include_count; i++)
         {
@@ -8636,7 +8642,7 @@ raw {
             free(lay_file);
             free(lay_arg);
             free(incs);
-            return 0;
+            return NULL;
         }
         // Where the version running has the fields of its structs with reserved room, in a file
         // beside the C file, removed once read. Only when it has such structs: a zc that wrote
@@ -8664,11 +8670,111 @@ raw {
             cmd = wcmd;
         }
     #endif
-        int rc = system(cmd);
-        free(cmd);
-        if (told) remove(lay_file);
-        free(lay_file);
         free(lay_arg);
+        if (told) *told_file = lay_file;
+        else free(lay_file);
+        return cmd;
+    }
+
+    static void zr_told_drop(char *told_file)
+    {
+        if (told_file) remove(told_file);
+        free(told_file);
+    }
+
+    // Runs zc on the source, telling it the layouts of `lay`, and waits for it: 0 if it went well.
+    static int zr_zc(ZrReloader *r, ZrLayout *lay)
+    {
+        char *told = NULL, *cmd = zr_zc_command(r, lay, &told);
+        int rc = cmd ? system(cmd) : -1;
+        free(cmd);
+        zr_told_drop(told);
+        return rc;
+    }
+
+    // ---- zc in the background ----------------------------------------------------------
+    //
+    // With background(true), poll() starts zc and returns, and a later poll() that finds it ended
+    // does the rest (tcc, and the reload itself), so the program runs on meanwhile. zc is a child
+    // process, not a thread: nothing of the program's is shared with it. What it was told of the
+    // version running (ZrLayout) must still be so when it ends: after a crash that went back to
+    // the version before, it is run again. Not on Windows: poll() waits for zc there.
+    #ifndef _WIN32
+    #define ZR_BACKGROUND 1
+    struct ZrJob
+    {
+        pid_t pid;
+        ZrLayout lay;
+        char *told;           // zr_zc_command's file, or NULL
+        double t0;            // when the build began
+        int version, crashes; // the Reloader's then
+    };
+
+    // Starts zc; 0 if it can't be. Takes what `lay` holds if it does.
+    static int zr_job_start(ZrReloader *r, ZrLayout *lay, double t0)
+    {
+        extern char **environ;
+        struct ZrJob *j = (struct ZrJob *)calloc(1, sizeof *j);
+        char *told = NULL, *cmd = j ? zr_zc_command(r, lay, &told) : NULL;
+        char *argv[] = {(char *)"sh", (char *)"-c", cmd, NULL};
+        if (!cmd || posix_spawn(&j->pid, "/bin/sh", NULL, NULL, argv, environ) != 0)
+        {
+            free(cmd);
+            zr_told_drop(told);
+            free(j);
+            return 0;
+        }
+        free(cmd);
+        j->lay = *lay;
+        memset(lay, 0, sizeof *lay);
+        j->told = told;
+        j->t0 = t0;
+        j->version = r->version;
+        j->crashes = r->crashes;
+        r->job = j;
+        return 1;
+    }
+
+    // Whether zc ended: 1, `rc` its status; -1 if its status is lost (the program waits for its
+    // children itself); 0 if it runs still, unless `wait`.
+    static int zr_job_ended(struct ZrJob *j, int wait, int *rc)
+    {
+        for (;;)
+        {
+            pid_t got = waitpid(j->pid, rc, wait ? 0 : WNOHANG);
+            if (got == j->pid) return 1;
+            if (got == 0) return 0;
+            if (errno != EINTR) return -1;
+        }
+    }
+
+    static void zr_job_free(struct ZrJob *j)
+    {
+        zr_told_drop(j->told);
+        zr_layout_free(&j->lay);
+        free(j);
+    }
+    #endif
+
+    // Waits for zc to end, if it runs in the background, and drops what it made.
+    static void zr_job_drop(ZrReloader *r)
+    {
+    #ifdef ZR_BACKGROUND
+        if (!r->job) return;
+        int rc;
+        zr_job_ended(r->job, 1, &rc);
+        zr_job_free(r->job);
+        r->job = NULL;
+    #else
+        (void)r;
+    #endif
+    }
+
+    // Compiles the C zc wrote into `next`, `rc` being how zc ended: 2, or 0 if either failed (the
+    // errors are printed), or 1 if it is to be done again, with what `lay` says now. `zc_done`:
+    // when zc was.
+    static int zr_make(ZrReloader *r, ZrLayout *lay, int rc, ZrVersion *next, double *zc_done)
+    {
         zr_find_tcc_dir(r->zc);
         if (rc != 0)
         {
@@ -8725,28 +8831,26 @@ raw {
         return 2;
     }
 
-    static int zr_build(void *h)
+    // Builds and loads a version: begun at `t0`, with the layouts of `lay` (freed). If `ran`, zc
+    // has run, in the background, and ended with `rc`; if it must run again, it does so there.
+    static int zr_build_with(ZrReloader *r, ZrLayout lay, double t0, int ran, int rc)
     {
-        ZrReloader *r = (ZrReloader *)h;
-    #ifdef ZR_HOST_UCRT
-        fprintf(stderr, "reload: this program is built for a C runtime other than msvcrt "
-                        "(UCRT, most likely), and a module's code uses msvcrt (tcc's C library "
-                        "on Windows): not loading %s. Build the program with an "
-                        "msvcrt MinGW-w64 gcc, such as MSYS2's MINGW64 (not UCRT64).\n",
-                r->source);
-        return 0;
-    #endif
-        r->seen = zr_newest(r);
-        double t0 = zr_now_ms(), t1 = t0;
+        double t1 = t0;
+        const char *where = ran ? " in the background" : "";
 
         // The version as zc and tcc make it: again when a struct with reserved room needs another
         // layout than the version running gives it (once, unless a room is exactly full).
         ZrVersion next;
-        ZrLayout lay;
-        zr_layout_init(&lay, r->current.loaded ? r->types_now : NULL);
-        for (;;)
+        for (int tries = 0;; tries++)
         {
-            int made = zr_make(r, &lay, &next, &t1);
+            if (tries || !ran)
+            {
+    #ifdef ZR_BACKGROUND
+                if (ran && zr_job_start(r, &lay, t0)) return 0;
+    #endif
+                rc = zr_zc(r, &lay);
+            }
+            int made = zr_make(r, &lay, rc, &next, &t1);
             if (made == 1) continue;
             if (made == 0)
             {
@@ -8983,8 +9087,8 @@ raw {
     #endif
         if (r->verbose)
         {
-            fprintf(stderr, "reload: version %d of %s loaded (zc %.0f ms, tcc %.0f ms, reload %.1f ms)\n",
-                    r->version, r->source, t1 - t0, t2 - t1, zr_now_ms() - t2);
+            fprintf(stderr, "reload: version %d of %s loaded (zc %.0f ms%s, tcc %.0f ms, reload %.1f ms)\n",
+                    r->version, r->source, t1 - t0, where, t2 - t1, zr_now_ms() - t2);
             zr_report_kept(r);
             zr_mf_report(stderr, r->types_prev, r->types_now, r->version);
             if (r->moved) fputs(r->moved, stderr);
@@ -8992,15 +9096,82 @@ raw {
         return 1;
     }
 
+    static int zr_build(void *h)
+    {
+        ZrReloader *r = (ZrReloader *)h;
+    #ifdef ZR_HOST_UCRT
+        fprintf(stderr, "reload: this program is built for a C runtime other than msvcrt "
+                        "(UCRT, most likely), and a module's code uses msvcrt (tcc's C library "
+                        "on Windows): not loading %s. Build the program with an "
+                        "msvcrt MinGW-w64 gcc, such as MSYS2's MINGW64 (not UCRT64).\n",
+                r->source);
+        return 0;
+    #endif
+        zr_job_drop(r);
+        r->again = 0;
+        r->seen = zr_newest(r);
+        ZrLayout lay;
+        zr_layout_init(&lay, r->current.loaded ? r->types_now : NULL);
+        return zr_build_with(r, lay, zr_now_ms(), 0, 0);
+    }
+
+    #ifdef ZR_BACKGROUND
+    // poll() with a file changed: 1 if zc is running for it now.
+    static int zr_job_begin(ZrReloader *r)
+    {
+        r->again = 0;
+        r->seen = zr_newest(r);
+        ZrLayout lay;
+        zr_layout_init(&lay, r->current.loaded ? r->types_now : NULL);
+        if (zr_job_start(r, &lay, zr_now_ms())) return 1;
+        zr_layout_free(&lay);
+        return 0;
+    }
+
+    // poll() with zc running: 1 if it ended and its version was loaded.
+    static int zr_job_poll(ZrReloader *r)
+    {
+        struct ZrJob *j = r->job;
+        int rc = 0, ended = zr_job_ended(j, 0, &rc);
+        if (!ended) return 0;
+        r->job = NULL;
+        int stale = j->version != r->version || j->crashes != r->crashes;
+        if (ended < 0 || stale)
+        {
+            zr_job_free(j);
+            if (ended > 0 && zr_job_begin(r)) return 0;
+            return zr_build(r);
+        }
+        // (A save while zc ran, which it may have read or not: this version, then another.)
+        r->again = zr_newest(r) != r->seen;
+        ZrLayout lay = j->lay;
+        double t0 = j->t0;
+        memset(&j->lay, 0, sizeof j->lay);
+        zr_job_free(j);
+        return zr_build_with(r, lay, t0, 1, rc);
+    }
+    #endif
+
     static int zr_poll(void *h)
     {
         ZrReloader *r = (ZrReloader *)h;
-        if (zr_unchanged(r)) return 0;
-        int64_t newest = zr_newest(r);
-        if (newest == r->seen) return 0;
+    #ifdef ZR_BACKGROUND
+        if (r->job) return zr_job_poll(r);
+    #endif
+        if (!r->again)
+        {
+            if (zr_unchanged(r)) return 0;
+            if (zr_newest(r) == r->seen) return 0;
+        }
         if (r->verbose) fprintf(stderr, "reload: %s changed, rebuilding\n", r->source);
+    #ifdef ZR_BACKGROUND
+        if (r->background && zr_job_begin(r)) return 0;
+    #endif
         return zr_build(h);
     }
+
+    static void zr_set_background(void *h, int on) { ((ZrReloader *)h)->background = on; }
+    static int zr_building(void *h) { return ((ZrReloader *)h)->job != NULL; }
 
     // A name the host looks up is a function it will call, with the state it keeps.
     static void *zr_symbol(void *h, const char *name)
@@ -9065,6 +9236,7 @@ raw {
     {
         ZrReloader *r = (ZrReloader *)h;
         if (!r) return;
+        zr_job_drop(r);
         zr_version_call(&r->current, "_zc_module_fini");
         for (int i = 0; i < r->old_count; i++) zr_version_delete(&r->old[i]);
         free(r->old);
@@ -9156,6 +9328,8 @@ extern fn zr_refused(h: void*) -> c_int;
 extern fn zr_keep_state(h: void*, state: void*, size: usize);
 extern fn zr_build(h: void*) -> c_int;
 extern fn zr_poll(h: void*) -> c_int;
+extern fn zr_set_background(h: void*, on: c_int);
+extern fn zr_building(h: void*) -> c_int;
 extern fn zr_symbol(h: void*, name: const char*) -> void*;
 extern fn zr_manifest(h: void*) -> const void*;
 extern fn zr_print_changes(h: void*);
@@ -9248,6 +9422,16 @@ impl Reloader {
     /// Build if any watched .zc file changed since the last build. True if a new version
     /// was loaded. Call it when none of the module's code is running.
     fn poll(self) -> bool { return zr_poll(self.handle) != 0; }
+
+    /// Whether poll() leaves zc to run in the background (false by default). On, the poll()
+    /// that sees a change starts zc and returns false, and a later one, once zc has ended,
+    /// loads the new version and returns true: the program runs on meanwhile, and stops only
+    /// for tcc and the reload. For a host that polls all the time, as a game does each frame.
+    /// On Windows poll() waits for zc either way.
+    fn background(self, on: bool) { zr_set_background(self.handle, on ? 1 : 0); }
+
+    /// True while zc runs in the background for a change poll() saw.
+    fn building(self) -> bool { return zr_building(self.handle) != 0; }
 
     /// The address of `name` in the version loaded now, or NULL. Look again after a
     /// build() or poll() that returned true.
