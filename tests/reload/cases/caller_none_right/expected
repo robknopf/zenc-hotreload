@@ -13,7 +13,7 @@ version 2 calls it
 version 1 calls it
   137
 --- step 3
-reload: changes in version 2:
+reload: changes in version 3:
 reload:   Foe: size 4 -> 16 bytes, alignment 4 -> 8, gold added at byte 0, hp moved from byte 0 to 8
 reload:   Hit: size 4 -> 16 bytes, alignment 4 -> 8, kind added at byte 0, damage moved from byte 0 to 8
 reload: old code still runs for: a lambda in make, to state.on_hit (it captured a Foe, which changed)

@@ -9,7 +9,7 @@ version 2: g 2 own 20 value 1
 (crashed)
 version 1: g 2 own 20 value 2
 --- step 3
-reload: changes in version 2:
+reload: changes in version 3:
 reload:   G: size 4 -> 24 bytes, alignment 4 -> 8, pad added at byte 0, more added at byte 8, n moved from byte 0 to 16
 reload:   globals: g's type G changed, _zs_reload_step_own's type G changed
 reload: moved the globals: g.pad added, g.more added, _zs_reload_step_own.pad added, _zs_reload_step_own.more added
@@ -19,7 +19,7 @@ version 1: g 3 own 30 value 3
 --- step 4
 version 4: g 4 own 40 value 4
 --- step 5
-reload: changes in version 3:
+reload: changes in version 5:
 reload:   G: size 4 -> 16 bytes, alignment 4 -> 8, pad added at byte 0, n moved from byte 0 to 8
 reload:   globals: g's type G changed, _zs_reload_step_own's type G changed
 reload: moved the globals: g.pad added, _zs_reload_step_own.pad added
@@ -29,7 +29,7 @@ version 4: g 5 own 50 value 5
 --- step 6
 version 6: g 6 own 60 value 6
 --- step 7
-reload: changes in version 4:
+reload: changes in version 7:
 reload:   G: size 4 -> 16 bytes, alignment 4 -> 8, more added at byte 0, n moved from byte 0 to 8
 reload:   globals: g's type G changed, _zs_reload_step_own's type G changed
 reload: moved the globals: g.more added, _zs_reload_step_own.more added

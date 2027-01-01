@@ -12,14 +12,14 @@ version 3: plain 3 0 listed 6 4 wider 5 spots 6 own 6
 (crashed)
 version 2: plain 3 3 listed 8 3 wider 5 spots 6 own 6
 --- step 4
-reload: changes in version 3:
+reload: changes in version 4:
 reload:   Pos: x renamed to at
 reload:   globals: plain retyped from int32_t[3] to int32_t[4], listed retyped from int32_t[3] to int32_t[4], wider retyped from int32_t[2] to int64_t[2], spots's type Pos changed, _zs_reload_step_own retyped from int32_t[2][2] to int64_t[2][2]
 reload: moved the globals: plain now has 4 elements (was 3), listed now has 4 elements (was 3), wider[] converted from int32_t to int64_t, wider elements retyped from int32_t to int64_t, spots[].x renamed to at, _zs_reload_step_own[][] converted from int32_t to int64_t, _zs_reload_step_own[] elements retyped from int32_t to int64_t, _zs_reload_step_own elements retyped from int32_t[2] to int64_t[2]
 reload: back to their initial values: listed (initial value edited: {5, 2, 3} to {5, 2, 3, 4})
 version 4: plain 4 0 listed 6 4 wider 6 spots 7 own 7
 --- step 5
-reload: changes in version 4:
+reload: changes in version 5:
 reload:   globals: plain retyped from int32_t[4] to int32_t[3], listed retyped from int32_t[4] to int32_t[3], wider retyped from int64_t[2] to int32_t[2], _zs_reload_step_own retyped from int64_t[2][2] to int32_t[2][2]
 reload: moved the globals: plain now has 3 elements (was 4), listed now has 3 elements (was 4), wider[] converted from int64_t to int32_t, wider elements retyped from int64_t to int32_t, _zs_reload_step_own[][] converted from int64_t to int32_t, _zs_reload_step_own[] elements retyped from int64_t to int32_t, _zs_reload_step_own elements retyped from int64_t[2] to int32_t[2]
 reload: back to their initial values: listed (initial value edited: {5, 2, 3, 4} to {5, 2, 3})

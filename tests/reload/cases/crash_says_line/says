@@ -1,4 +1,4 @@
 crashed (SIGSEGV, a bad memory access) at 
 /cases/crash_says_line/step2.zc:9, in hit; back to version 1.
 crashed (SIGSEGV, a bad memory access) in a call from 
-/cases/crash_says_line/step4.zc:6, in hit; back to version 2.
+/cases/crash_says_line/step4.zc:6, in hit; back to version 3.

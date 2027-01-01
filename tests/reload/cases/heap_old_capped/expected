@@ -14,7 +14,7 @@ version 3: count 3
 (crashed)
 version 2: count 3
 --- step 4
-reload: changes in version 3:
+reload: changes in version 4:
 reload:   Extra: size 16 -> 24 bytes, more added at byte 8, count moved from byte 8 to 16
 reload: moved the heap: 1 block to the new layout, 1 pointer to it, keeping 16 bytes of old blocks (16 bytes in all): state.extra->more added
 version 4: count 4

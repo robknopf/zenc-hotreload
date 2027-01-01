@@ -10,14 +10,14 @@ version 2: g 2 speed 901 both 901
 (crashed)
 version 1: g 2 speed 7 both 7
 --- step 3
-reload: changes in version 2:
+reload: changes in version 3:
 reload:   G: size 4 -> 16 bytes, alignment 4 -> 8, pad added at byte 0, n moved from byte 0 to 8
 reload:   globals: g's type G changed, both's type G changed
 reload: moved the globals: g.pad added, both.pad added
 reload: back to their initial values: speed (initial value edited: 5 to 900), both (initial value edited: (struct G){.n = 5} to (struct G){.n = 900})
 version 3: g 3 speed 901 both 901
 --- step 4
-reload: changes in version 3:
+reload: changes in version 4:
 reload:   G: size 16 -> 4 bytes, alignment 8 -> 4, n moved from byte 8 to 0, pad removed
 reload:   globals: g's type G changed, both's type G changed
 reload: moved the globals: g.pad dropped, both.pad dropped

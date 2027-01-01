@@ -403,7 +403,8 @@ raw {
         ZrVersion *old;
         int old_count;
         int old_cap;
-        int version;
+        int version;                 // the number of the version running
+        int last_version;            // the last number given: a crashed version's isn't used again
         int64_t seen; // the newest modification time poll() looks at, at the last build, or -1
         ZcManifest *types_now;  // a copy of the current version's manifest, or NULL
         ZcManifest *types_prev; // the same for the version before it
@@ -7728,14 +7729,14 @@ raw {
     #endif
                 if (addr && !zr_stub_why(r, st, b, 1, why, sizeof why))
                 {
-                    zr_stub_keep_body(st, epoch, crashed - 1, state);
+                    zr_stub_keep_body(st, epoch, r->current.number, state);
                     zr_stub_point(st, addr);
                     st->of = epoch;
                 }
                 continue;
             }
             if (st->changed_in != crashed) continue;
-            if (!st->pinned) zr_stub_keep_body(st, st->before_of, crashed - 1, state);
+            if (!st->pinned) zr_stub_keep_body(st, st->before_of, r->current.number, state);
             zr_stub_point(st, st->before);
             st->of = st->before_of;
             if (st->before_name && st->before_name != st->name)
@@ -7753,7 +7754,7 @@ raw {
                 st->why = NULL;
                 zr_stub_index_name(r, i); // the newest of its name again
             }
-            st->changed_in = crashed - 1;
+            st->changed_in = r->current.number;
         }
         // A name both pinned and made again in that reload: the one made goes, the one put
         // back follows.
@@ -7776,7 +7777,7 @@ raw {
             struct ZrStub *st = &r->fs[i];
             if (st->made_in != crashed || st->pinned || !st->lsig) continue;
             st->types = r->types_prev;
-            st->made_in = st->changed_in = crashed - 1;
+            st->made_in = st->changed_in = r->current.number;
         }
         free(to.slot);
         zr_routes(r, NULL);
@@ -8759,7 +8760,7 @@ raw {
             zr_mf_free(r->types_prev);
         }
         r->types_prev = NULL;
-        r->version--;
+        r->version = r->current.number;
         r->can_roll_back = 0;
     }
 
@@ -9550,7 +9551,7 @@ raw {
                 if (zr_mf_changed(r->types_now, nm, r->required[i], 0, NULL)) refused = i;
             if (refused >= 0)
             {
-                zr_say_report(r, r->types_now, nm, r->version + 1);
+                zr_say_report(r, r->types_now, nm, r->last_version + 1);
                 zr_say(r,
                        "%s changed, so this version is not loaded: the running state "
                        "can't be read as the new layout. Restart the program to use it; still "
@@ -9579,7 +9580,7 @@ raw {
             if (wf) zr_ms_close(wf);
             if (problems)
             {
-                zr_say_report(r, r->types_now, nm, r->version + 1);
+                zr_say_report(r, r->types_now, nm, r->last_version + 1);
                 zr_say(r,
                        "this version is not loaded: %s. Restart the program to use it; "
                        "still %s version %d\n",
@@ -9671,7 +9672,7 @@ raw {
             }
         }
         r->current = next;
-        r->version++;
+        r->version = ++r->last_version;
         r->current.number = r->version;
 
         // The new version's types, to compare with the one it replaces.
@@ -10179,7 +10180,9 @@ impl Reloader {
     /// can't be read as the new one. False after the first build.
     fn type_changed(self, name: const char*) -> bool { return zr_type_changed(self.handle, name) != 0; }
 
-    /// How many versions have been loaded.
+    /// The number of the version running: 1 for the first, and one more for each one loaded; 0
+    /// before that. After a crash it is the version before's again, and the next one loaded gets a
+    /// number not used yet: with version 3 crashed, 2, then 4.
     fn version(self) -> int { return (int)zr_version(self.handle); }
 
     /// How many old versions are kept loaded.

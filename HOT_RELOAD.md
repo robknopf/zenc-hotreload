@@ -648,7 +648,8 @@ What going back to the version before does, paused or not:
   value again [`field_renamed_crash`].
 - The crashed version stays loaded (something may point into it); its functions run the
   version before's, where the call means the same.
-- The next save that loads replaces it, as usual.
+- The next save that loads replaces it, as usual, with a number of its own: version 2 crashed, the
+  fix is version 3 [`status_host.zc`].
 - With nothing to go back to (the first version, or one already gone back from), calls
   are skipped until a version that loads replaces it [`crash_first_version`].
 - A stack overflow is caught too [`stack_overflow_caught`], and a crash in a function
@@ -1066,7 +1067,7 @@ offsets from the start of the struct.
 | `symbol(name)` | an address in the version loaded now (for a function, its stub, which follows its name) |
 | `print_changes()`, `type_changed(type)` | what the last reload changed |
 | `manifest()` | the current version's `const ZcManifest*` |
-| `version()`, `kept()`, `refused()` | versions loaded, old ones still loaded (at most one), builds not loaded |
+| `version()`, `kept()`, `refused()` | the number of the version running (a crashed one's isn't used again), old ones still loaded (at most one), builds not loaded |
 | `call(f)`, `call_with(f, arg)` | call a function of the module, catching a crash in it (see "A crash in the new code"); false if it crashed or was skipped |
 | `crashes()` | crashes caught |
 | `status()`, `message()` | what became of the last save (a `ReloadStatus`), and why it isn't running (see "The status") |

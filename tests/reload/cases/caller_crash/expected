@@ -11,7 +11,7 @@ version 2: 205 205
 version 1: 105 105
   the closure: 2400240
 --- step 3
-reload: changes in version 2:
+reload: changes in version 3:
 reload:   Foe: size 4 -> 24 bytes, alignment 4 -> 8, gold added at byte 0, tag added at byte 8, hp moved from byte 0 to 16
 reload: function pointers in the state: state.by_val now calls the new val (from old code, the old one: a type it takes or returns changed), state.ptr now calls the new ptr (from old code, the old one: a type it takes or returns changed)
 reload: old code still runs for: a lambda in make, to kept.ask (its function has no lambda that takes and captures the same now)
@@ -19,7 +19,7 @@ Foe changed: yes
 version 3: 305 305
   the closure: 2400240
 --- step 4
-reload: changes in version 3:
+reload: changes in version 4:
 reload:   Foe: size 24 -> 16 bytes, 2 fields shifted up 8 bytes (tag to hp), gold removed
 reload: function pointers in the state: state.by_val now calls the new val (from old code, the old one: a type it takes or returns changed), state.ptr now calls the new ptr (from old code, the old one: a type it takes or returns changed)
 Foe changed: yes
@@ -29,7 +29,7 @@ version 4: 405 405
 version 3: 305 305
   the closure: 2400240
 --- step 5
-reload: changes in version 3:
+reload: changes in version 5:
 reload:   Foe: size 24 -> 4 bytes, alignment 8 -> 4, hp moved from byte 16 to 0, gold removed, tag removed
 reload: function pointers in the state: state.by_val now calls the new val (from old code, the old one: a type it takes or returns changed), state.ptr now calls the new ptr (from old code, the old one: a type it takes or returns changed)
 Foe changed: yes

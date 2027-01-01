@@ -47,6 +47,13 @@ extern fn says_so(message: const char*, says: const char*) -> int;
 
 let in_background: bool = false;
 
+fn check_version(code: Reloader*, what: const char*, version: int) {
+    if code.version() != version {
+        printf("version %d, not %d\n", code.version(), version);
+        fail(what, zr_status(code.handle), (int)code.paused(), code.message());
+    }
+}
+
 fn check(code: Reloader*, what: const char*, status: ReloadStatus, paused: bool, says: const char*) {
     if code.status() == status && code.paused() == paused && says_so(code.message(), says) != 0 { return; }
     fail(what, zr_status(code.handle), (int)code.paused(), code.message());
@@ -117,7 +124,8 @@ fn main(argc: int, argv: char**) -> int {
     reload(&code);
     check(&code, "a crash to come", ReloadStatus::LOADED, false, "");
     if frame(&code) { fail("the crash", 0, 0, "it didn't"); }
-    check(&code, "a crash", ReloadStatus::CRASHED, true, " crashed (");
+    check(&code, "a crash", ReloadStatus::CRASHED, true, "version 3 crashed (");
+    check_version(&code, "the version gone back to", 2);
     put("", "", "let x: int = ;");
     reload(&code);
     check(&code, "an error while paused", ReloadStatus::FAILED, true, "still paused");
@@ -125,13 +133,25 @@ fn main(argc: int, argv: char**) -> int {
     reload(&code);
     frame(&code);
     check(&code, "the crash fixed", ReloadStatus::RUNNING, false, "");
+    check_version(&code, "a number not used before", 4);
 
     put("", "", "let p: int* = NULL; *p = 1;");
     reload(&code);
     frame(&code);
     code.pause_on_crash(false);
     frame(&code);
-    check(&code, "the version before, running on", ReloadStatus::CRASHED, false, " crashed (");
+    check(&code, "the version before, running on", ReloadStatus::CRASHED, false, "back to version 4");
+
+    // (two crashes, one after the other)
+    put("", "", "let p: int* = NULL; *p = 2;");
+    reload(&code);
+    frame(&code);
+    check(&code, "another crash", ReloadStatus::CRASHED, false, "version 6 crashed (");
+    check_version(&code, "the version gone back to again", 4);
+    put("", "", "count = 4;");
+    reload(&code);
+    frame(&code);
+    check_version(&code, "the next", 7);
     code.free();
     return wrong;
 }
