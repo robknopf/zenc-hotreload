@@ -6,6 +6,8 @@
 
 #define DEPFILE_H
 
+#include <stdio.h>
+
 /**
  * @file depfile.h
  * @brief `--depfile`: the files a compilation read, written as a Make rule for the build
@@ -21,5 +23,9 @@ void depfile_note(struct CompilerConfig *cfg, const char *path);
 /// Writes `target: <every file noted>` to the file `--depfile` named, as absolute paths in
 /// Make syntax. Returns 0, or -1 when the file cannot be written.
 int depfile_write(const struct CompilerConfig *cfg, const char *target);
+
+/// --reload: the files depfile_note was given, in a comment at the end of the module's C, for
+/// std/reload.zc to tell an edit to the module from one to another file.
+void depfile_write_reload(const struct CompilerConfig *cfg, FILE *out);
 
 #endif

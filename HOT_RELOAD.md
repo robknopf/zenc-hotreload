@@ -157,9 +157,10 @@ Each is explained, with what to do about it, in the section named.
 - **Starts again on every reload:** a global whose type only the C compiler knows, and a
   thread-local in raw C ("Kept by the module, not the host").
 - **Not run again for you:** `main`, constructors, a level's setup; use `@after_reload`
-  ("Things a reload doesn't do again").
+  ("Things a reload doesn't do again"). An edit there is reported, where it can be told.
 - **Crashes** are caught only inside `call()`/`call_with()`, and what the crashed code did
-  to the heap and libraries isn't undone ("A crash in the new code").
+  to the heap and libraries isn't undone ("A crash in the new code"). An endless loop is
+  stopped there on x86-64 Linux only, and not one that waits (`time_limit`, in "Using it").
 - **Not checked:** that the names the host looks up exist (`symbol()` gives NULL), and the
   signatures the host calls them with ("Other limits").
 
@@ -236,7 +237,21 @@ fn main() -> int {
 - Call `poll()` only when none of the module's code is running: between frames, between
   requests.
 - Call the module through `call(f)` or `call_with(f, arg)`, so a crash in it doesn't end
-  the program. False means it crashed (or was skipped): look its functions up again.
+  the program. False means it crashed (or was skipped): look its functions up again. On x86-64
+  Linux the message says where: `version 2 crashed (SIGSEGV, a bad memory access) at
+  /home/me/game/app.zc:15, in update`, or `in a call from` that line for a crash in a C library
+  [`crash_says_line`].
+- An endless loop in a reloaded version is stopped the same way, once a call has used 10 s of
+  processor time; `time_limit(ms)` sets another limit, and 0 none [`endless_loop`]. The time
+  starts again at each `poll()`, and waiting (a sleep, the screen) doesn't count, so neither a
+  long wait nor a loop that only sleeps is stopped. The first version has no limit. Nor is there
+  one while a debugger runs the program, or where it handles `SIGVTALRM` itself; on Windows,
+  macOS and arm64 there is none.
+- An edit that no reload applies is named: a file under the watched directory that the module
+  isn't made from, such as the host's own source (`build the program again and restart it`), a
+  function that makes values of its type (`Enemy::new`), which isn't run again for those it
+  made, and one the host called once at the start, as `app_init` [`say_host.zc`],
+  [`constructor_edit_said`].
 
 **Building your host with CMake.** `cmake/ZcReload.cmake`, installed with zc in `share/zenc/cmake`,
 gives a CMake project `zc_reload_host(<target> HOST <host.zc> MODULE <module.zc> [ZC <zc>]

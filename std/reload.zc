@@ -110,6 +110,9 @@ raw {
     #ifdef __linux__
     #include <sys/inotify.h>
     #include <sys/uio.h>
+    #include <ucontext.h>
+    #include <limits.h>
+    #include <sys/syscall.h>
     // (declared by <sys/uio.h> only with _GNU_SOURCE)
     ssize_t process_vm_readv(pid_t, const struct iovec *, unsigned long, const struct iovec *,
                              unsigned long, unsigned long);
@@ -316,6 +319,13 @@ raw {
     #define ZC_MANIFEST_CAPTURES
     typedef struct { const char *c_name; const char *const *types; } ZcMfCaptures;
     #endif
+    // The functions, each with the type it makes a value of (`T::new`), or NULL, and its body's
+    // hash, returned by `_zc_manifest_bodies()` (no zc before this has it), ending with an empty one.
+    #ifndef ZC_MANIFEST_BODIES
+    #define ZC_MANIFEST_BODIES
+    typedef struct { const char *c_name; const char *made; unsigned long long hash; } ZcMfBody;
+    #endif
+
     // A struct's reserved room (@reserve_for_reload), returned by `_zc_manifest_rooms()`, which
     // only a module with such a struct has, and no zc before these had: where it is, its bytes,
     // where what is in it ends (fields and gaps, from its start), and whether the struct is laid
@@ -406,6 +416,10 @@ raw {
         char **fetched;         // the names the host looked up with symbol()
         int fetched_count;
         int fetched_cap;
+        struct { const void *addr; unsigned calls; } *fetched_use; // what symbol() gave for each,
+                                                                   // and call()s of that
+        char **edited;          // the files changed for the build under way (zr_note_edited)
+        unsigned nedited;
         unsigned char *state;   // the block the host passes to the module (keep_state), or NULL
         size_t state_size;
         char *moved;            // what the last reload did to move state, for print_changes()
@@ -435,6 +449,7 @@ raw {
         unsigned fwd_names_cap, fwd_names_used;
         // Crash recovery (zr_call): what going back to the version before the last reload
         // needs, and what happened.
+        int time_limit;              // of a call, in ms of processor time (zr_on_tick); 0: none
         int can_roll_back;           // the last reload can be undone: its version is kept
         unsigned char *state_before; // the host's block before the last reload moved it
         int store_changed;           // the last reload changed the store (zr_store_replaced):
@@ -677,6 +692,115 @@ raw {
         }
         closedir(dir);
         return newest;
+    }
+
+    // ---- Files the module isn't made from ------------------------------------------------
+    //
+    // poll() builds when any source file under the watched directory changes, and one of them may
+    // be the program's own (its host beside the module's source), which no reload changes. So
+    // that an edit there doesn't look loaded, the build's edited files are looked up in what zc
+    // says it read, at the end of the C (depfile_write_reload), and the others are named.
+
+    static char *zr_watch_dir(ZrReloader *r);
+
+    static void zr_edited_drop(ZrReloader *r)
+    {
+        for (unsigned i = 0; i < r->nedited; i++) free(r->edited[i]);
+        free(r->edited);
+        r->edited = NULL;
+        r->nedited = 0;
+    }
+
+    static void zr_edited_in(ZrReloader *r, const char *dir_path, int depth, int64_t since, const ZrSkip *skip)
+    {
+        DIR *dir = depth > 16 ? NULL : opendir(dir_path);
+        if (!dir) return;
+        struct dirent *entry;
+        while ((entry = readdir(dir)) != NULL && r->nedited < 16)
+        {
+            const char *name = entry->d_name;
+            if (name[0] == '.') continue;
+            size_t len = strlen(dir_path) + strlen(name) + 2;
+            char *path = (char *)malloc(len);
+            if (!path) break;
+            snprintf(path, len, "%s/%s", dir_path, name);
+            struct stat st;
+            if (stat(path, &st) == 0)
+            {
+                if (S_ISDIR(st.st_mode))
+                    zr_edited_in(r, path, depth + 1, since, skip);
+                else if (zr_is_source(name) && !zr_skip_is(skip, path, &st) && zr_mtime_ns(&st, path) > since)
+                {
+                    char **grown = (char **)realloc(r->edited, (r->nedited + 1) * sizeof(char *));
+                    if (grown)
+                    {
+                        r->edited = grown;
+                        r->edited[r->nedited++] = path;
+                        path = NULL;
+                    }
+                }
+            }
+            free(path);
+        }
+        closedir(dir);
+    }
+
+    // The files changed since the last build, before r->seen says this one's.
+    static void zr_note_edited(ZrReloader *r)
+    {
+        zr_edited_drop(r);
+        if (!r->verbose || !r->current.loaded || r->seen < 0) return;
+        char *dir = zr_watch_dir(r);
+        ZrSkip skip;
+        zr_skip_init(&skip, r->c_file);
+        zr_edited_in(r, dir, 0, r->seen, &skip);
+        free(dir);
+    }
+
+    // zc has written the C: says which of them the module isn't made from.
+    static void zr_say_edited(ZrReloader *r)
+    {
+        static const char start[] = "/* zc --reload-files: ";
+        char *text = NULL, *list = NULL;
+        FILE *f = r->nedited ? fopen(r->c_file, "rb") : NULL;
+        long size = f && fseek(f, 0, SEEK_END) == 0 ? ftell(f) : 0;
+        // (at the C's end, before the build facts: from further back until it's there)
+        for (long back = 65536; size > 0 && !list; back *= 4)
+        {
+            long from = back < size ? size - back : 0;
+            free(text);
+            text = (char *)malloc((size_t)(size - from) + 1);
+            if (!text || fseek(f, from, SEEK_SET) != 0) break;
+            text[fread(text, 1, (size_t)(size - from), f)] = 0;
+            for (char *q = strstr(text, start); q; q = strstr(q + 1, start)) list = q;
+            if (!from) break;
+        }
+        if (f) fclose(f);
+        for (unsigned i = 0; list && i < r->nedited; i++)
+        {
+            char *real = zr_realpath(r->edited[i]), *line = NULL;
+            size_t len = real ? strlen(real) : 0;
+            int used = !real;
+            for (line = list; !used && (line = strstr(line, "\nzc-file ")) != NULL;)
+            {
+                line += 9;
+                used = !strncmp(line, real, len) && (line[len] == '\n' || line[len] == '\r');
+            }
+            for (unsigned k = 0; !used && k < r->watched.n; k++)
+            {
+                char *w = zr_realpath(r->watched.paths[k]);
+                used = w && !strcmp(w, real);
+                free(w);
+            }
+            if (!used)
+                fprintf(stderr,
+                        "reload: %s changed, and %s isn't made from it, so no reload applies it: if it "
+                        "is the program's own code, build the program again and restart it\n",
+                        r->edited[i], r->source);
+            free(real);
+        }
+        free(text);
+        zr_edited_drop(r);
     }
 
     // tcc's directory, its headers and runtime (libtcc1.a): zc's own (`zc --tcc-dir`, the
@@ -2223,6 +2347,7 @@ raw {
             fprintf(stderr, "reload: ZC_RELOAD_KEEP_OLD_HEAP is \"%s\", not a number of bytes "
                     "(as 1048576, 512K, 64M or 2G): keeping the default, 256 MB\n", keep_heap);
         r->verbose = 1;
+        r->time_limit = 10000;
         r->seen = -1;
         r->ino_fd = -1;
         const char *scan = getenv("ZC_RELOAD_SCAN");
@@ -8316,8 +8441,96 @@ raw {
     #else
     static __thread sigjmp_buf *zr_guard;   // where a crash goes: set while zr_call runs code
     static __thread volatile int zr_guard_sig;
+    // Where the crash was, for zr_crash_place: the code's address and the top of its stack.
+    #if defined(ZR_LOADER) && defined(__linux__)
+    #define ZR_CRASH_PLACE 1
+    static __thread uintptr_t zr_guard_pc, zr_guard_words[512];
+    static __thread volatile int zr_guard_nwords;
+    // A call that doesn't end (zr_on_tick): whose it is, and the ticks of processor time since it
+    // began, or since the last poll(). Negative while the Reloader itself works.
+    #define ZR_TICK_MS 250
+    #define ZR_LOOPED (-1)
+    static __thread ZrReloader *volatile zr_guard_r;
+    static __thread volatile int zr_ticks;
+    static __thread int zr_ticking; // 1: this thread's timer runs; -1: it can't
+    #endif
     static struct sigaction zr_prev_act[32]; // the handlers there were, for other crashes
     static int zr_guard_ready;
+
+    #ifdef ZR_CRASH_PLACE
+    // Where the code `uc` stopped is, and the top of its stack. (Read by the kernel, which says
+    // so where the stack isn't mapped: an overflow.)
+    static void zr_guard_note(const void *uc)
+    {
+        const ucontext_t *at = (const ucontext_t *)uc;
+        zr_guard_pc = (uintptr_t)at->uc_mcontext.gregs[REG_RIP];
+        struct iovec mine = {zr_guard_words, sizeof zr_guard_words};
+        struct iovec its = {(void *)(uintptr_t)at->uc_mcontext.gregs[REG_RSP], sizeof zr_guard_words};
+        ssize_t got = process_vm_readv(getpid(), &mine, 1, &its, 1, 0);
+        zr_guard_nwords = got > 0 ? (int)((size_t)got / sizeof(uintptr_t)) : 0;
+    }
+
+    // Each ZR_TICK_MS of processor time the thread uses. A call past the time limit is stopped as
+    // one that crashed is, but only at an instruction of the module's: stopped inside a library,
+    // it could leave a lock held (malloc's), so there it's left until a later tick.
+    static void zr_on_tick(int sig, siginfo_t *info, void *uc)
+    {
+        (void)sig;
+        (void)info;
+        ZrReloader *r = zr_guard_r;
+        if (!zr_guard || !r || !r->time_limit || r->version < 2) return;
+        if (zr_ticks < r->time_limit / ZR_TICK_MS) { zr_ticks++; return; }
+        uintptr_t pc = (uintptr_t)((const ucontext_t *)uc)->uc_mcontext.gregs[REG_RIP];
+        int ours = 0;
+        for (int i = -1; i < r->old_count && !ours; i++)
+        {
+            const ZlImage *im = i < 0 ? r->current.im : r->old[i].im;
+            ours = im && pc >= (uintptr_t)im->mem && pc < (uintptr_t)im->mem + im->mem_size;
+        }
+        if (!ours) return;
+        zr_guard_note(uc);
+        sigjmp_buf *to = zr_guard;
+        zr_guard = NULL;
+        zr_guard_sig = ZR_LOOPED;
+        siglongjmp(*to, 1);
+    }
+
+    // The thread's timer, from its first call into a reloaded version. Not with a debugger on the
+    // program, which would stop at each tick, nor where the program uses the signal itself.
+    static void zr_tick_start(void)
+    {
+        zr_ticking = -1;
+        char line[256];
+        FILE *f = fopen("/proc/self/status", "r");
+        int traced = 0;
+        while (f && fgets(line, sizeof line, f))
+            if (!strncmp(line, "TracerPid:", 10)) traced = atoi(line + 10);
+        if (f) fclose(f);
+        struct sigaction was, sa;
+        if (traced || sigaction(SIGVTALRM, NULL, &was) != 0) return;
+        int mine = (was.sa_flags & SA_SIGINFO) && was.sa_sigaction == zr_on_tick;
+        if (!mine && ((was.sa_flags & SA_SIGINFO) || was.sa_handler != SIG_DFL)) return;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_sigaction = zr_on_tick;
+        sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
+        sigemptyset(&sa.sa_mask);
+        if (!mine && sigaction(SIGVTALRM, &sa, NULL) != 0) return;
+        struct sigevent ev;
+        memset(&ev, 0, sizeof ev);
+        ev.sigev_notify = SIGEV_THREAD_ID;
+        ev.sigev_signo = SIGVTALRM;
+    #ifdef sigev_notify_thread_id
+        ev.sigev_notify_thread_id = (pid_t)syscall(SYS_gettid);
+    #else
+        ev._sigev_un._tid = (pid_t)syscall(SYS_gettid);
+    #endif
+        timer_t timer;
+        struct itimerspec every = {{0, ZR_TICK_MS * 1000000L}, {0, ZR_TICK_MS * 1000000L}};
+        if (timer_create(CLOCK_THREAD_CPUTIME_ID, &ev, &timer) != 0) return;
+        if (timer_settime(timer, 0, &every, NULL) == 0) zr_ticking = 1;
+        else timer_delete(timer);
+    }
+    #endif
 
     static void zr_on_fault(int sig, siginfo_t *info, void *uc)
     {
@@ -8326,6 +8539,9 @@ raw {
             sigjmp_buf *to = zr_guard;
             zr_guard = NULL;
             zr_guard_sig = sig;
+    #ifdef ZR_CRASH_PLACE
+            zr_guard_note(uc);
+    #endif
             siglongjmp(*to, 1);
         }
         // Not in the module's code: as if the Reloader weren't there.
@@ -8498,28 +8714,254 @@ raw {
         r->can_roll_back = 0;
     }
 
+    #ifdef ZR_CRASH_PLACE
+    static uint64_t zl_uleb(const unsigned char **p, const unsigned char *end)
+    {
+        uint64_t v = 0;
+        for (unsigned shift = 0; *p < end; shift += 7)
+        {
+            unsigned char b = *(*p)++;
+            if (shift < 64) v |= (uint64_t)(b & 127) << shift;
+            if (!(b & 128)) break;
+        }
+        return v;
+    }
+
+    static int64_t zl_sleb(const unsigned char **p, const unsigned char *end)
+    {
+        uint64_t v = 0;
+        unsigned shift = 0;
+        unsigned char b = 0;
+        while (*p < end)
+        {
+            b = *(*p)++;
+            if (shift < 64) v |= (uint64_t)(b & 127) << shift;
+            shift += 7;
+            if (!(b & 128)) break;
+        }
+        if ((b & 64) && shift < 64) v |= ~(uint64_t)0 << shift;
+        return (int64_t)v;
+    }
+
+    static const ZlShdr *zl_section(const ZlImage *im, const char *name)
+    {
+        const char *names = (const char *)im->img + im->sh[((const Elf64_Ehdr *)im->img)->e_shstrndx].sh_offset;
+        for (unsigned i = 0; i < im->nsh; i++)
+            if (!strcmp(names + im->sh[i].sh_name, name)) return &im->sh[i];
+        return NULL;
+    }
+
+    // The source line of the code at `pc`, "file:line" into `out`, from the line table tcc wrote
+    // into the object file (DWARF 2 to 5, its .debug_line, as a debugger reads it). 0 if none.
+    static int zl_line_of(const ZlImage *im, uint64_t pc, char *out, size_t size)
+    {
+        const ZlShdr *lines = zl_section(im, ".debug_line"), *strs = zl_section(im, ".debug_line_str");
+        const ZlShdr *rels = zl_section(im, ".rela.debug_line");
+        if (!lines || !rels) return 0;
+        const unsigned char *base = im->img + lines->sh_offset, *end = base + lines->sh_size;
+        const ZlRela *rel = (const ZlRela *)(im->img + rels->sh_offset), *rel_end = rel + rels->sh_size / sizeof(ZlRela);
+        // (an address or an offset in the table is its relocation's, which are in its order)
+        #define ZL_RELOCATED(at, is_addr) ({ \
+            while (rel < rel_end && rel->r_offset < (uint64_t)((at) - base)) rel++; \
+            rel < rel_end && rel->r_offset == (uint64_t)((at) - base) \
+                ? (uint64_t)rel->r_addend + ((is_addr) ? im->addr[rel->r_info >> 32] : im->syms[rel->r_info >> 32].st_value) : 0; })
+        typedef struct { const char *name; uint64_t dir; } ZlEntry;
+        for (const unsigned char *p = base; p + 4 < end;)
+        {
+            uint32_t len, head;
+            memcpy(&len, p, 4);
+            p += 4;
+            const unsigned char *unit_end = len < (uint64_t)(end - p) ? p + len : end;
+            unsigned version = p[0] | p[1] << 8;
+            p += 2;
+            if (len < 24 || version < 2 || version > 5) { p = unit_end; continue; }
+            if (version == 5) p += 2;
+            memcpy(&head, p, 4);
+            p += 4;
+            const unsigned char *code = head < (uint64_t)(unit_end - p) ? p + head : unit_end;
+            unsigned min_len = *p++;
+            if (version >= 4) p++;
+            p++;
+            int line_base = (signed char)*p++;
+            unsigned line_range = *p++, opcode_base = *p++;
+            const unsigned char *args = p;
+            p += opcode_base - 1;
+            ZlEntry *tab[2] = {NULL, NULL}; // the directories, the files
+            uint64_t count[2] = {0, 0};
+            int good = line_range != 0;
+            for (int t = 0; t < 2 && good; t++)
+            {
+                if (version == 5)
+                {
+                    uint64_t form[8][2];
+                    unsigned nform = *p++;
+                    for (unsigned k = 0; k < nform; k++)
+                    {
+                        uint64_t a = zl_uleb(&p, code), b = zl_uleb(&p, code);
+                        if (k < 8) { form[k][0] = a; form[k][1] = b; }
+                    }
+                    count[t] = zl_uleb(&p, code);
+                    if (nform > 8 || count[t] > (uint64_t)(code - p)) { good = 0; break; }
+                    tab[t] = (ZlEntry *)calloc(count[t] + 1, sizeof(ZlEntry));
+                    for (uint64_t i = 0; tab[t] && i < count[t] && p < code; i++)
+                        for (unsigned k = 0; k < nform && good; k++)
+                        {
+                            uint64_t v = 0;
+                            const char *text = NULL;
+                            switch (form[k][1])
+                            {
+                            case 0x08: text = (const char *)p; p += strlen(text) + 1; break; // string
+                            case 0x1f: // line_strp
+                                v = ZL_RELOCATED(p, 0);
+                                if (strs && v < strs->sh_size) text = (const char *)im->img + strs->sh_offset + v;
+                                p += 4;
+                                break;
+                            case 0x0b: v = *p++; break;
+                            case 0x05: v = p[0] | p[1] << 8; p += 2; break;
+                            case 0x0f: v = zl_uleb(&p, code); break;
+                            case 0x1e: p += 16; break;
+                            default: good = 0; break;
+                            }
+                            if (form[k][0] == 1) tab[t][i].name = text;
+                            if (form[k][0] == 2) tab[t][i].dir = v;
+                        }
+                }
+                else
+                {
+                    // (numbered from 1: the first is left empty)
+                    tab[t] = (ZlEntry *)calloc((size_t)(code - p) + 2, sizeof(ZlEntry));
+                    count[t] = 1;
+                    while (tab[t] && p < code && *p)
+                    {
+                        tab[t][count[t]].name = (const char *)p;
+                        p += strlen((const char *)p) + 1;
+                        if (t) { tab[t][count[t]].dir = zl_uleb(&p, code); zl_uleb(&p, code); zl_uleb(&p, code); }
+                        count[t]++;
+                    }
+                    p++;
+                }
+                if (!tab[t]) good = 0;
+            }
+            uint64_t addr = 0, file = 1, line = 1, was_addr = 0, was_file = 0, was_line = 0;
+            int found = 0, any = 0;
+            for (p = code; good && p < unit_end && !found;)
+            {
+                unsigned op = *p++;
+                int row = 0, ends = 0;
+                if (op >= opcode_base)
+                {
+                    addr += (op - opcode_base) / line_range * min_len;
+                    line += (uint64_t)(int64_t)(line_base + (int)((op - opcode_base) % line_range));
+                    row = 1;
+                }
+                else if (op == 0)
+                {
+                    uint64_t n = zl_uleb(&p, unit_end);
+                    if (!n || n > (uint64_t)(unit_end - p)) break;
+                    if (*p == 1) row = ends = 1;
+                    else if (*p == 2) addr = ZL_RELOCATED(p + 1, 1);
+                    p += n;
+                }
+                else if (op == 1) row = 1;
+                else if (op == 2) addr += zl_uleb(&p, unit_end) * min_len;
+                else if (op == 3) line += (uint64_t)zl_sleb(&p, unit_end);
+                else if (op == 4) file = zl_uleb(&p, unit_end);
+                else if (op == 8) addr += (255 - opcode_base) / line_range * min_len;
+                else if (op == 9) { addr += p[0] | p[1] << 8; p += 2; }
+                else for (unsigned k = args[op - 1]; k; k--) zl_uleb(&p, unit_end);
+                if (!row) continue;
+                found = any && was_addr <= pc && pc < addr;
+                if (found) break;
+                was_addr = addr;
+                was_file = file;
+                was_line = line;
+                any = !ends;
+                if (ends) { addr = 0; file = line = 1; }
+            }
+            if (found && was_file < count[1] && tab[1][was_file].name)
+            {
+                uint64_t d = tab[1][was_file].dir;
+                const char *dir = d < count[0] ? tab[0][d].name : NULL, *name = tab[1][was_file].name;
+                if (dir && name[0] != '/') snprintf(out, size, "%s/%s:%llu", dir, name, (unsigned long long)was_line);
+                else snprintf(out, size, "%s:%llu", name, (unsigned long long)was_line);
+            }
+            else
+                found = 0;
+            free(tab[0]);
+            free(tab[1]);
+            if (found) return 1;
+            p = unit_end;
+        }
+        #undef ZL_RELOCATED
+        return 0;
+    }
+
+    // " at file:line, in function" of the address `pc`, if it's in a version's code.
+    static int zr_place_of(ZrReloader *r, uintptr_t pc, const char *how, char *out, size_t size)
+    {
+        for (int i = -1; i < r->old_count; i++)
+        {
+            const ZlImage *im = i < 0 ? r->current.im : r->old[i].im;
+            if (!im || pc < (uintptr_t)im->mem || pc >= (uintptr_t)im->mem + im->mem_size) continue;
+            const char *in = NULL;
+            for (unsigned k = 0; k < im->nsyms && !in; k++)
+                if ((im->syms[k].st_info & 15) == 2 && im->addr[k] && im->addr[k] <= pc && pc < im->addr[k] + im->syms[k].st_size)
+                    in = zl_name(im, k);
+            if (!in) return 0;
+            char line[1024];
+            if (zl_line_of(im, pc, line, sizeof line)) snprintf(out, size, " %s %s, in %s", how, line, in);
+            else snprintf(out, size, " %s %s", !strcmp(how, "at") ? "in" : how, in);
+            return 1;
+        }
+        return 0;
+    }
+
+    // Where the crash was: the line of the module, or, outside its code (a C library's), the
+    // one that called it: the first address on the stack that is in a version's code.
+    static void zr_crash_place(ZrReloader *r, char *out, size_t size)
+    {
+        out[0] = 0;
+        if (zr_place_of(r, zr_guard_pc, "at", out, size)) return;
+        for (int i = 0; i < zr_guard_nwords; i++)
+            if (zr_guard_words[i] && zr_place_of(r, zr_guard_words[i] - 1, "in a call from", out, size)) return;
+    }
+    #endif
+
     static void zr_crashed(ZrReloader *r, int sig)
     {
         r->crashes++;
         const char *how = zr_stopped ? "a call that no function is right for" : zr_sig_name(sig);
         zr_stopped = 0;
+        char looped[64];
+    #ifdef ZR_CRASH_PLACE
+        if (sig == ZR_LOOPED)
+        {
+            snprintf(looped, sizeof looped, "stopped after %g s in one call", r->time_limit / 1000.0);
+            how = looped;
+        }
+    #endif
+        (void)looped;
+        char place[1536] = "";
+    #ifdef ZR_CRASH_PLACE
+        zr_crash_place(r, place, sizeof place);
+    #endif
         if (r->can_roll_back && r->old_count > 0)
         {
             int was = r->version;
             zr_roll_back(r);
             fprintf(stderr,
-                    "reload: version %d crashed (%s); back to version %d. What the crashed code "
+                    "reload: version %d crashed (%s)%s; back to version %d. What the crashed code "
                     "did to the heap, globals and libraries isn't undone. Fix and save to try "
                     "again\n",
-                    was, how, r->version);
+                    was, how, place, r->version);
         }
         else
         {
             r->broken = 1;
             fprintf(stderr,
-                    "reload: version %d crashed (%s), with no version to go back to: calls to it "
+                    "reload: version %d crashed (%s)%s, with no version to go back to: calls to it "
                     "are skipped until a new version loads. Fix and save\n",
-                    r->version, how);
+                    r->version, how, place);
         }
     }
 
@@ -8529,6 +8971,8 @@ raw {
     {
         ZrReloader *volatile r = (ZrReloader *)h;
         if (!r || !fn || r->broken) return 0;
+        for (int i = 0; i < r->fetched_count; i++)
+            if (r->fetched_use[i].addr == fn && r->fetched_use[i].calls < 1000) r->fetched_use[i].calls++;
         zr_guard_install();
     #ifdef _WIN32
         void *here[5];
@@ -8546,15 +8990,27 @@ raw {
     #else
         sigjmp_buf here;
         sigjmp_buf *volatile outer = zr_guard;
+    #ifdef ZR_CRASH_PLACE
+        ZrReloader *volatile outer_r = zr_guard_r;
+        if (!zr_ticking && r->version > 1 && r->time_limit) zr_tick_start();
+        if (!outer) zr_ticks = 0;
+        zr_guard_r = r;
+    #endif
         if (sigsetjmp(here, 1) == 0)
         {
             zr_guard = &here;
             if (with_arg) ((void (*)(void *))fn)(arg);
             else ((void (*)(void))fn)();
             zr_guard = outer;
+    #ifdef ZR_CRASH_PLACE
+            zr_guard_r = outer_r;
+    #endif
             return 1;
         }
         zr_guard = outer;
+    #ifdef ZR_CRASH_PLACE
+        zr_guard_r = outer_r;
+    #endif
     #endif
         zr_crashed(r, zr_guard_sig);
         return 0;
@@ -8785,6 +9241,7 @@ raw {
         // (the C files it links, as built now: a later edit of one is a change for poll())
         int64_t linked = zr_watch_refresh(r);
         if (linked > r->seen) r->seen = linked;
+        if (r->nedited) zr_say_edited(r);
         *zc_done = zr_now_ms();
 
         // Using the globals already there if it can; defining them again if they changed.
@@ -8829,6 +9286,57 @@ raw {
             return 0;
         }
         return 2;
+    }
+
+    static const ZcMfBody *zr_bodies(ZrVersion *v)
+    {
+        const ZcMfBody *(*get)(void) =
+            v && v->loaded ? (const ZcMfBody *(*)(void))zr_sym(v, "_zc_manifest_bodies") : NULL;
+        return get ? get() : NULL;
+    }
+
+    // What the reload from `old` changed that doesn't run again by itself, so that an edit there
+    // doesn't look like it took effect: what makes a value of a type (`Enemy::new`: those it
+    // made are as they were), and a function the host called once, at the start, while it calls
+    // others all the time (the set-up of the program).
+    static void zr_say_not_again(ZrReloader *r, ZrVersion *old, FILE *log)
+    {
+        const ZcMfBody *a = zr_bodies(old), *b = zr_bodies(&r->current);
+        if (!a || !b) return;
+        unsigned na = 0, at = 0, most = 0;
+        int made = 0;
+        while (a[na].c_name) na++;
+        for (int i = 0; i < r->fetched_count; i++)
+            if (r->fetched_use[i].calls > most) most = r->fetched_use[i].calls;
+        for (; b->c_name; b++)
+        {
+            // (in the same order but for what was added or removed: looked for from the last found)
+            unsigned k = 0;
+            while (k < na && strcmp(a[(at + k) % na].c_name, b->c_name)) k++;
+            if (k == na) continue;
+            at = (at + k) % na;
+            int same = a[at].hash == b->hash;
+            at++;
+            if (same) continue;
+            size_t t = b->made ? strlen(b->made) : 0;
+            if (t && !strncmp(b->c_name, b->made, t) && !strncmp(b->c_name + t, "__", 2))
+                fprintf(log, "%s%s::%s", made++ ? ", " : "reload: changed, but not run again for what it made already: ",
+                        b->made, b->c_name + t + 2);
+        }
+        if (made) fputs(" (set those in an @after_reload function, or restart)\n", log);
+        a = zr_bodies(old);
+        for (int i = 0; i < r->fetched_count; i++)
+        {
+            if (r->fetched_use[i].calls != 1 || most < 10) continue;
+            const ZcMfBody *x = a, *y = zr_bodies(&r->current);
+            while (x->c_name && strcmp(x->c_name, r->fetched[i])) x++;
+            while (y->c_name && strcmp(y->c_name, r->fetched[i])) y++;
+            if (x->c_name && y->c_name && x->hash != y->hash)
+                fprintf(log,
+                        "reload: changed, but not run again: %s, which the program called once, at its start "
+                        "(do it in an @after_reload function, or restart)\n",
+                        r->fetched[i]);
+        }
     }
 
     // Builds and loads a version: begun at `t0`, with the layouts of `lay` (freed). If `ran`, zc
@@ -9075,6 +9583,7 @@ raw {
     #endif
         if (r->types_prev && r->types_now && log) zr_repoint_state(r, log);
         if (kept_text && log) fputs(kept_text, log);
+        if (replaced && log) zr_say_not_again(r, replaced, log);
         free(kept_text);
         if (r->types_prev && r->types_now && log && !r->current.im && (!replaced || !replaced->im))
             zr_forward(r, replaced, log);
@@ -9109,6 +9618,7 @@ raw {
     #endif
         zr_job_drop(r);
         r->again = 0;
+        zr_note_edited(r);
         r->seen = zr_newest(r);
         ZrLayout lay;
         zr_layout_init(&lay, r->current.loaded ? r->types_now : NULL);
@@ -9120,6 +9630,7 @@ raw {
     static int zr_job_begin(ZrReloader *r)
     {
         r->again = 0;
+        zr_note_edited(r);
         r->seen = zr_newest(r);
         ZrLayout lay;
         zr_layout_init(&lay, r->current.loaded ? r->types_now : NULL);
@@ -9152,7 +9663,7 @@ raw {
     }
     #endif
 
-    static int zr_poll(void *h)
+    static int zr_poll_now(void *h)
     {
         ZrReloader *r = (ZrReloader *)h;
     #ifdef ZR_BACKGROUND
@@ -9170,6 +9681,20 @@ raw {
         return zr_build(h);
     }
 
+    static int zr_poll(void *h)
+    {
+    #ifdef ZR_CRASH_PLACE
+        zr_ticks = INT_MIN / 2; // (a program that polls in a call isn't in an endless loop)
+        int loaded = zr_poll_now(h);
+        zr_ticks = 0;
+        return loaded;
+    #else
+        return zr_poll_now(h);
+    #endif
+    }
+
+    static void zr_set_time_limit(void *h, int ms) { ((ZrReloader *)h)->time_limit = ms > 0 ? ms : 0; }
+
     static void zr_set_background(void *h, int on) { ((ZrReloader *)h)->background = on; }
     static int zr_building(void *h) { return ((ZrReloader *)h)->job != NULL; }
 
@@ -9183,16 +9708,27 @@ raw {
         {
             int cap = r->fetched_cap ? r->fetched_cap * 2 : 8;
             char **grown = (char **)realloc(r->fetched, (size_t)cap * sizeof(char *));
-            if (grown) { r->fetched = grown; r->fetched_cap = cap; }
+            void *use = realloc(r->fetched_use, (size_t)cap * sizeof(*r->fetched_use));
+            if (grown) r->fetched = grown;
+            if (use) *(void **)&r->fetched_use = use;
+            if (grown && use) r->fetched_cap = cap;
         }
-        if (!known && r->fetched_count < r->fetched_cap) r->fetched[r->fetched_count++] = zr_strdup(name);
+        if (!known && r->fetched_count < r->fetched_cap)
+        {
+            memset(&r->fetched_use[r->fetched_count], 0, sizeof(*r->fetched_use));
+            r->fetched[r->fetched_count++] = zr_strdup(name);
+        }
         if (!r->current.loaded) return NULL;
         void *addr = zr_sym(&r->current, name);
+        struct { const void *addr; unsigned calls; } none, *use = (void *)&none;
+        for (int i = 0; i < r->fetched_count; i++)
+            if (!strcmp(r->fetched[i], name)) use = (void *)&r->fetched_use[i];
+        use->addr = addr;
     #ifdef ZR_LOADER
         // A function: its stub, which calls the newest version's (a pointer the host keeps
         // past a reload still works).
         if (addr && r->current.im && zl_is_func(r->current.im, name))
-            return zr_stub_for(r, r->types_now, name, addr);
+            use->addr = addr = zr_stub_for(r, r->types_now, name, addr);
     #endif
         return addr;
     }
@@ -9292,6 +9828,8 @@ raw {
         for (int i = 0; i < r->required_count; i++) free(r->required[i]);
         for (int i = 0; i < r->fetched_count; i++) free(r->fetched[i]);
         free(r->fetched);
+        free(r->fetched_use);
+        zr_edited_drop(r);
         free(r->moved);
         for (unsigned i = 0; i < r->nold_vtables; i++)
         {
@@ -9329,6 +9867,7 @@ extern fn zr_keep_state(h: void*, state: void*, size: usize);
 extern fn zr_build(h: void*) -> c_int;
 extern fn zr_poll(h: void*) -> c_int;
 extern fn zr_set_background(h: void*, on: c_int);
+extern fn zr_set_time_limit(h: void*, ms: c_int);
 extern fn zr_building(h: void*) -> c_int;
 extern fn zr_symbol(h: void*, name: const char*) -> void*;
 extern fn zr_manifest(h: void*) -> const void*;
@@ -9429,6 +9968,13 @@ impl Reloader {
     /// for tcc and the reload. For a host that polls all the time, as a game does each frame.
     /// On Windows poll() waits for zc either way.
     fn background(self, on: bool) { zr_set_background(self.handle, on ? 1 : 0); }
+
+    /// How long one call() or call_with() of a reloaded version may run, in milliseconds of
+    /// processor time (10000 by default; 0 for no limit). Past it the call is taken for an endless
+    /// loop and stopped, as if it had crashed: the program goes back to the version before. Time
+    /// starts again at each poll(), and waiting doesn't count. The first version has no limit.
+    /// x86-64 Linux only, and not with a debugger on the program when it first reloads.
+    fn time_limit(self, ms: int) { zr_set_time_limit(self.handle, ms); }
 
     /// True while zc runs in the background for a change poll() saw.
     fn building(self) -> bool { return zr_building(self.handle) != 0; }

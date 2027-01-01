@@ -8,6 +8,10 @@ it (see the hot reload task list). It reports XFAIL, and XPASS when it starts to
 means its xfail file can go. The host keeps every previous module loaded; a case with a
 `delete-old` file is run with it deleting them instead.
 
+A case with a `says` file runs with the Reloader's messages on: each of its lines must be in
+them (the host's stderr), in that order, and none of those that start with `!` (after the `!`)
+may be. They name lines of the source, so it's for the Reloader's own loader, as `loader-only`.
+
 A case with an `env` file runs its host with those NAME=VALUE settings.
 
 A step that does not build fails the case, even an xfail one, unless `expected` says it does
@@ -57,6 +61,22 @@ def tcc_dirs(zc):
     if os.path.isfile('/usr/local/lib/libtcc.a'):
         return ['-I/usr/local/include', '-L/usr/local/lib'], zc_tcc
     return [], zc_tcc
+
+
+def unsaid(wanted, text):
+    """Which of a `says` file's lines aren't in `text` as it says, each as a line to print."""
+    wrong, at = [], 0
+    for line in wanted:
+        if line.startswith('!'):
+            if line[1:] in text:
+                wrong.append(f'said, and should not be: {line[1:]}\n')
+        elif line:
+            found = text.find(line, at)
+            if found < 0:
+                wrong.append(f'not said: {line}\n')
+            else:
+                at = found + len(line)
+    return wrong
 
 
 def run_all(zc, work):
@@ -149,6 +169,9 @@ def run_all(zc, work):
             got_lines = f.read().splitlines(keepends=True)
         build_failed = lambda lines: sum(1 for l in lines if l.startswith('(build failed'))
         diff = list(difflib.unified_diff(want_lines, got_lines, want, out_path))
+        if has('says'):
+            with open(os.path.join(case, 'says')) as f, open(err_path, errors='replace') as e:
+                diff += unsaid(f.read().splitlines(), e.read())
         if build_failed(got_lines) > build_failed(want_lines):
             print(f'  [FAIL] {name} (a step did not build)')
             print(indented(err_path, '      stderr: ', 10), end='')
@@ -199,6 +222,42 @@ def run_all(zc, work):
         print(indented(text, '      ', 20), end='')
         failed += 1
         failed_names.append('poll')
+
+    # What an edit changed that no reload applies: tests/reload/say_host.zc.
+    if OWN_LOADER:
+        d = os.path.join(work, 'say')
+        os.makedirs(d)
+        say_host = os.path.join(work, 'say_host' + EXE)
+        log, out_path, err_path = (os.path.join(d, n) for n in ('build.log', 'out', 'err'))
+        ok = build(zc, os.path.join(ROOT, 'tests', 'reload', 'say_host.zc'), say_host, flags, log)
+        wrong = []
+        if ok:
+            with open(out_path, 'w') as out, open(err_path, 'w') as err:
+                ok = run([say_host, zc, d], timeout=60, stdout=out, stderr=err) == 0
+            with open(err_path, errors='replace') as e:
+                parts = e.read().split('--- ')[1:]
+            want = [
+                ('the module', ['!made from it', '!not run again']),
+                ('a file it imports', ['!made from it', '!not run again']),
+                ('the program', ["/program.zc changed, and ", "isn't made from it", '!/app.zc changed, and']),
+                ('the set-up', ['changed, but not run again: app_init, which the program called once',
+                                '!made from it']),
+                ('the frame', ['!made from it', '!not run again']),
+            ]
+            ok = ok and len(parts) == len(want)
+            for (name, lines), part in zip(want, parts):
+                wrong += [f'{name}: {w}' for w in unsaid(lines, part)]
+        if ok and not wrong:
+            print('  [PASS] say (an edit no reload applies is named)')
+            passed += 1
+        else:
+            print('  [FAIL] say')
+            print(indented(''.join(wrong), '      ', 20), end='')
+            for p in (log, out_path, err_path):
+                if os.path.exists(p):
+                    print(indented(p, '      ', 20), end='')
+            failed += 1
+            failed_names.append('say')
 
     # The host's own types against the module's: tests/reload/host_types_host.zc.
     d = os.path.join(work, 'host_types')

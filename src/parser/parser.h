@@ -658,6 +658,14 @@ struct ParserContext
             unsigned long long hash;
         } *reload_lambdas;
         int reload_lambda_count;
+        /// --reload: functions and their emitted C's hash (emit_reload_manifest's bodies).
+        struct
+        {
+            const char *c_name;
+            const char *made; ///< The type it makes a value of (`T::new`), or NULL.
+            unsigned long long hash;
+        } *reload_bodies;
+        int reload_body_count;
         /// --layout: where the running version has the fields of its structs with reserved room
         /// (codegen_reserved.c), once a struct asked for it.
         struct ReservedLayout *reserved_layouts;

@@ -10,7 +10,7 @@
 
 void depfile_note(CompilerConfig *cfg, const char *path)
 {
-    if (!cfg || !cfg->depfile || !path)
+    if (!cfg || (!cfg->depfile && !cfg->reload_mode) || !path)
     {
         return;
     }
@@ -57,6 +57,29 @@ static void write_path(FILE *out, const char *path)
 static int compare_paths(const void *a, const void *b)
 {
     return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+void depfile_write_reload(const CompilerConfig *cfg, FILE *out)
+{
+    char **paths = cfg->depfile_inputs.data;
+    size_t count = cfg->depfile_inputs.length;
+    if (count > 0)
+    {
+        qsort(paths, count, sizeof(char *), compare_paths);
+    }
+    fprintf(out,
+            "\n/* zc --reload-files: what the module was read from (std/reload.zc reads it)\n");
+    for (size_t i = 0; i < count; i++)
+    {
+        // (not one that would end the comment, or its line)
+        if ((i > 0 && strcmp(paths[i], paths[i - 1]) == 0) || strstr(paths[i], "*/") ||
+            strchr(paths[i], '\n'))
+        {
+            continue;
+        }
+        fprintf(out, "zc-file %s\n", paths[i]);
+    }
+    fprintf(out, "*/\n");
 }
 
 int depfile_write(const CompilerConfig *cfg, const char *target)

@@ -1,0 +1,13 @@
+// A call that does not end is stopped at the time limit, and the version before runs again. The
+// first version, and a loop that ends in time, are left alone.
+import "std/io.zc"
+let n: int;
+fn spin() {
+    while n < 1000000 { n = n + 1; } // HERE
+}
+@link_name("reload_step")
+fn reload_step(state: void*) {
+    n = 0;
+    spin();
+    println(f"version 3");
+}

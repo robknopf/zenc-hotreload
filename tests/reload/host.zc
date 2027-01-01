@@ -165,7 +165,13 @@ fn main(argc: int, argv: char**) -> int {
     let code = Reloader::new("", c_file);
     code.set_zc(argv[1]);
     code.keep_old(!delete_old);
-    code.verbose(false);
+    // A `says` file lists what the Reloader must print (the runner compares): it's told to speak.
+    let says_path: char[4096];
+    snprintf(says_path, 4096, "%s/says", case_dir);
+    code.verbose(exists(says_path));
+    // A `time-limit` file has the milliseconds a call may run.
+    let limit: char[256];
+    if read_word(case_dir, "time-limit", limit) { code.time_limit(atoi(limit)); }
 
     // The type to print from each version's manifest, if any.
     let print_name: char[256];

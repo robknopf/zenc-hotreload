@@ -1479,6 +1479,29 @@ static void emit_reload_manifest(ParserContext *ctx, ASTNode *types, ASTNode *gl
     }
     EMIT(ctx, "    {0}\n};\n");
     EMIT(ctx, "const ZcMfLambda *_zc_manifest_lambdas(void)\n{\n    return _zc_mf_lambdas;\n}\n");
+
+    // The functions, each by its C name with the type it makes a value of (`T::new`), or 0, and
+    // its body's hash, for a reload to say what it changed that won't run again by itself.
+    EMIT(ctx, "#ifndef ZC_MANIFEST_BODIES\n#define ZC_MANIFEST_BODIES\ntypedef struct { const char "
+              "*c_name; const char *made; unsigned long long hash; } ZcMfBody;\n#endif\n");
+    EMIT(ctx, "static const ZcMfBody _zc_mf_bodies[] = {\n");
+    for (int i = 0; i < ctx->cg.reload_body_count; i++)
+    {
+        EMIT(ctx, "    {");
+        emit_manifest_string(ctx, ctx->cg.reload_bodies[i].c_name);
+        EMIT(ctx, ", ");
+        if (ctx->cg.reload_bodies[i].made)
+        {
+            emit_manifest_string(ctx, ctx->cg.reload_bodies[i].made);
+        }
+        else
+        {
+            EMIT(ctx, "0");
+        }
+        EMIT(ctx, ", 0x%llxULL},\n", ctx->cg.reload_bodies[i].hash);
+    }
+    EMIT(ctx, "    {0}\n};\n");
+    EMIT(ctx, "const ZcMfBody *_zc_manifest_bodies(void)\n{\n    return _zc_mf_bodies;\n}\n");
     emit_reload_captures(ctx);
 }
 

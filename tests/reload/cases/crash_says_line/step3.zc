@@ -1,0 +1,11 @@
+// A crash says where: the line of the module, also after the lines moved, and when it is in a
+// C library, the line that called it.
+import "std/io.zc"
+include <string.h>
+fn hit(p: int*, s: const char*) -> int {
+    return 3;
+}
+@link_name("reload_step")
+fn reload_step(state: void*) {
+    println(f"hit {hit(NULL, NULL)}");
+}

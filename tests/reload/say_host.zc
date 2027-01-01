@@ -1,0 +1,99 @@
+// The reload tests' check of what a reload says it didn't apply, on std/reload.zc.
+//
+// Usage: say_host ZC WORK_DIR
+//
+// Writes a module of two files in WORK_DIR/mod, and a file there that is the program's own, and
+// runs it as a game: app_init once, then app_frame again and again. Then edits the module, the
+// file it imports, the program's, app_init and app_frame, a reload after each. What the Reloader
+// says goes to stderr, each edit's after a "--- " line, for run_reload_tests.py to compare.
+
+import "std/reload.zc"
+
+include <stdio.h>
+include <stdlib.h>
+include <string.h>
+include <sys/stat.h>
+include <unistd.h>
+
+raw {
+    static void put(const char *dir, const char *name, const char *text)
+    {
+        char path[4096];
+        snprintf(path, sizeof path, "%s/%s", dir, name);
+        usleep(20000); // so each write has a newer modification time than the last
+        FILE *f = fopen(path, "w");
+        if (!f) { fprintf(stderr, "say_host: can't write %s\n", path); exit(2); }
+        fputs(text, f);
+        fclose(f);
+    }
+
+    static void app(const char *dir, int start, int step, int other)
+    {
+        char text[2048];
+        snprintf(text, sizeof text,
+                 "import \"part.zc\"\nlet count: int;\nfn other() -> int { return %d; }\n"
+                 "@link_name(\"app_init\")\nfn app_init() { count = %d; }\n"
+                 "@link_name(\"app_frame\")\nfn app_frame() { count = count + part() * %d; }\n",
+                 other, start, step);
+        put(dir, "app.zc", text);
+    }
+
+    static void make_dir(const char *path)
+    {
+    #ifdef _WIN32
+        mkdir(path);
+    #else
+        mkdir(path, 0755);
+    #endif
+    }
+}
+extern fn put(dir: const char*, name: const char*, text: const char*);
+extern fn app(dir: const char*, start: int, step: int, other: int);
+extern fn make_dir(path: const char*);
+
+fn frames(code: Reloader*) {
+    for _ in 0..20 {
+        let frame: fn*() = code.symbol("app_frame");
+        code.call(frame);
+    }
+}
+
+fn reload(code: Reloader*, what: const char*) {
+    fprintf(stderr, "--- %s\n", what);
+    if !code.poll() { printf("FAIL no reload after %s\n", what); exit(1); }
+    frames(code);
+}
+
+fn main(argc: int, argv: char**) -> int {
+    if argc < 3 { return 2; }
+    let dir: char[3072];
+    let source: char[4096];
+    let c_file: char[4096];
+    snprintf(dir, 3072, "%s/mod", argv[2]);
+    snprintf(source, 4096, "%s/app.zc", dir);
+    snprintf(c_file, 4096, "%s/module.c", argv[2]);
+    make_dir(dir);
+    put(dir, "part.zc", r"fn part() -> int { return 1; }");
+    put(dir, "program.zc", r"fn main() {}");
+    app(dir, 1, 1, 1);
+
+    let code = Reloader::new(source, c_file);
+    code.set_zc(argv[1]);
+    if !code.build() { printf("FAIL the module does not build\n"); return 1; }
+    let init: fn*() = code.symbol("app_init");
+    code.call(init);
+    frames(&code);
+
+    app(dir, 1, 1, 2);
+    reload(&code, "the module");
+    put(dir, "part.zc", r"fn part() -> int { return 2; }");
+    reload(&code, "a file it imports");
+    put(dir, "program.zc", r"fn main() { return; }");
+    reload(&code, "the program");
+    app(dir, 5, 1, 2);
+    reload(&code, "the set-up");
+    app(dir, 5, 3, 2);
+    reload(&code, "the frame");
+    code.free();
+    return 0;
+}

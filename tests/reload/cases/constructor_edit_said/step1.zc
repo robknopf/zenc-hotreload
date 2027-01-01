@@ -1,0 +1,14 @@
+// An edit to what makes values of a type is said not to be run again for those made already; one
+// to another function of the type, or that only moves its lines, is not.
+import "std/io.zc"
+struct Enemy { hp: int; }
+impl Enemy {
+    fn new() -> Enemy { return Enemy{hp: 10}; }
+    fn hit(self) -> int { return self.hp - 1; }
+}
+struct State { made: bool; e: Enemy; }
+@link_name("reload_step")
+fn reload_step(state: State*) {
+    if !state.made { state.made = true; state.e = Enemy::new(); }
+    println(f"{state.e.hit()}");
+}

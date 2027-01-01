@@ -367,6 +367,8 @@ void reload_collect_statics(ParserContext *ctx, ASTNode *globals, ASTNode *funcs
 struct ReloadLambda *reload_lambda(ParserContext *ctx, ASTNode *lambda, int make);
 void emit_reload_statics(ParserContext *ctx);
 const char *reload_static_name(ParserContext *ctx, ASTNode *decl);
+/** @brief --reload: the hash of a function's emitted C, lambda numbers and #line left out. */
+unsigned long long reload_body_hash(const char *text);
 const char *reload_tls_key(ParserContext *ctx, ASTNode *decl);
 int emit_reload_tls(ParserContext *ctx, ASTNode *node);
 void reload_block_enter(ParserContext *ctx);

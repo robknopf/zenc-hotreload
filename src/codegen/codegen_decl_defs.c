@@ -419,6 +419,16 @@ char *lambda_c_name(ParserContext *ctx, ASTNode *lambda)
     return mangle_lambda_symbol(owner_name, lambda->lambda.number);
 }
 
+static unsigned long long reload_lambda_text(const char *text, const char *name, char **sig);
+
+unsigned long long reload_body_hash(const char *text)
+{
+    char *sig = NULL;
+    unsigned long long h = reload_lambda_text(text, "", &sig);
+    zfree(sig);
+    return h;
+}
+
 // --reload: what a lambda's emitted C (its context struct, drop function and body) says of
 // it, with lambda numbers and #line directives left out (they change when other code does):
 // its hash, and its signature (the struct and the function's prototype).

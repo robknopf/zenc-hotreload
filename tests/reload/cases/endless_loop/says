@@ -1,0 +1,2 @@
+version 2 crashed (stopped after 0.5 s in one call) at 
+/cases/endless_loop/step2.zc:6, in spin; back to version 1.

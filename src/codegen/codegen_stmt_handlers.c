@@ -107,12 +107,70 @@ void handle_node_impl(ParserContext *ctx, ASTNode *node)
     ctx->cg.current_impl_type = NULL;
 }
 
+static void emit_function(ParserContext *ctx, ASTNode *node);
+
+// The type whose values `node`, a method of the impl of `impl_type`, makes: a method without self
+// that returns that type or a pointer to it (`Enemy::new`). Else NULL.
+static const char *constructor_of(ASTNode *node, const char *impl_type)
+{
+    Type *ret = node->func.ret_type_info;
+    int has_self = node->func.count > 0 && node->func.param_names && node->func.param_names[0] &&
+                   strcmp(node->func.param_names[0], "self") == 0;
+    if (ret && ret->kind == TYPE_POINTER)
+    {
+        ret = ret->inner;
+    }
+    return impl_type && !has_self && ret && ret->kind == TYPE_STRUCT && ret->name &&
+                   strcmp(ret->name, impl_type) == 0
+               ? ret->name
+               : NULL;
+}
+
 void handle_node_function(ParserContext *ctx, ASTNode *node)
 {
     if (!node->func.body || node->func.generic_param_count > 0)
     {
         return;
     }
+    const char *made = constructor_of(node, ctx->cg.current_impl_type);
+    Emitter *em = &ctx->cg.emitter;
+    if (!ctx->config->reload_mode || ctx->config->use_cpp || (ctx->cg.current_impl_type && !made) ||
+        !emitter_push(em))
+    {
+        emit_function(ctx, node);
+        return;
+    }
+    // --reload: into a buffer first, for its hash: whether the next version's is another. The
+    // temporaries are numbered from 0 in each, or an edit to one would change those after it.
+    em->mode = EMITTER_BUFFER;
+    em->buffer.buf = NULL;
+    em->buffer.len = 0;
+    em->buffer.cap = 0;
+    int tmp = ctx->cg.tmp_counter;
+    int fstring = ctx->cg.fstring_counter;
+    ctx->cg.tmp_counter = 0;
+    ctx->cg.fstring_counter = 0;
+    emit_function(ctx, node);
+    ctx->cg.tmp_counter = tmp;
+    ctx->cg.fstring_counter = fstring;
+    char *text = emitter_take_string(em);
+    emitter_pop(em);
+    if (!text)
+    {
+        return;
+    }
+    int n = ctx->cg.reload_body_count++;
+    ctx->cg.reload_bodies =
+        xrealloc(ctx->cg.reload_bodies, sizeof(*ctx->cg.reload_bodies) * (size_t)(n + 1));
+    ctx->cg.reload_bodies[n].c_name = xstrdup(func_c_name(ctx, node, NULL));
+    ctx->cg.reload_bodies[n].made = made;
+    ctx->cg.reload_bodies[n].hash = reload_body_hash(text);
+    emitter_write(em, text, strlen(text));
+    zfree(text);
+}
+
+static void emit_function(ParserContext *ctx, ASTNode *node)
+{
     if (node->cfg_condition)
     {
         EMIT(ctx, "#if %s\n", node->cfg_condition);

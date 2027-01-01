@@ -6,6 +6,8 @@ The most significant changes of each release. Every change is listed in the [ful
 
 ### Features
 - `std/reload.zc`: with `code.background(true)`, `poll()` does not wait for zc. The program runs on while zc does, and stops only for tcc and the reload, when a later `poll()` finds zc ended. `code.building()` says whether zc is running. `poll()` waits for zc unless told otherwise, and on Windows always.
+- `std/reload.zc` says what it could only be silent about: where a crash was (`at app.zc:15, in update`, x86-64 Linux); that an edited file isn't part of the module, as the host's own source beside it isn't; and that an edited `T::new`, or a function the host called once at the start, isn't run again for what it did already.
+- `std/reload.zc`: an endless loop in a reloaded version no longer hangs the program (x86-64 Linux): a `call()` that has used 10 s of processor time is stopped as one that crashed is, and the version before runs again. `code.time_limit(ms)` sets another limit, or none (0).
 
 ### Fixes
 - A global can hold a closure, a tuple or an array of values that need dropping: `let f: fn(int) -> int;` with `f = fn(x: int) -> int { return x + k; };` in a function did not build (`__z_drop_flag_f` undeclared), nor did a global whose value is a closure (`let f: fn(int) -> int = fn(x: int) -> int { return x + 1; };`, its function undeclared). Assigning to one drops what it held, as for a struct. With `--reload`, whether a global holds a value to drop is kept with it: after a reload, assigning to one that had been moved out of dropped its old value a second time.

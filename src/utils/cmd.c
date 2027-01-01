@@ -2,6 +2,7 @@
 #include <ctype.h>
 #include "../constants.h"
 #include "cmd.h"
+#include "depfile.h"
 #include "colors.h"
 #include "../zprep.h"
 #include "../codegen/compat.h"
@@ -660,7 +661,13 @@ void write_reload_build_args(ZenCompiler *compiler, const char *path)
         arg_list_add(&list, "-lws2_32"); // (as every build there links it: see above)
     }
     CompilerConfig *cfg = &compiler->config;
-    FILE *f = NULL;
+    FILE *f = fopen(path, "a");
+    if (f)
+    {
+        depfile_write_reload(cfg, f);
+        fclose(f);
+        f = NULL;
+    }
     for (size_t i = 0; i < list.count + cfg->c_files.length; i++)
     {
         const char *a = i < list.count ? list.args[i] : cfg->c_files.data[i - list.count];
