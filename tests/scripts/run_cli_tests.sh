@@ -996,6 +996,35 @@ else
     echo "$out" | tail -5
     check "--incremental names a C definition with external linkage and builds as usual" 0
 fi
+# A global whose value is a lambda, and one that is assigned lambdas, in an imported module: the
+# lambdas' functions go to that module's unit, where the globals' C names them, and main's sees the
+# globals. Built whole, then after an edit of a lambda's body, then of main only.
+mkdir -p "$workdir/incremental_lambda"
+lambda_part() {
+    printf 'let cb: fn(int) -> int = fn(x: int) -> int { return x + %s; };\nlet late: fn(int) -> int;\nfn set_late(k: int) { late = fn(x: int) -> int { return x * k; }; }\n' "$1" > "$workdir/incremental_lambda/part.zc"
+}
+lambda_main() {
+    printf 'import "std/io.zc"\nimport "./part.zc"\nfn main() {\n    set_late(5);\n    set_late(6);\n    println(f"{cb(1)} {late(%s)}");\n}\n' "$1" > "$workdir/incremental_lambda/main.zc"
+}
+lambda_build() {
+    rm -f "$workdir/incremental_lambda/main"
+    out=$("$ZC" -v build -w --incremental "$workdir/incremental_lambda/main.zc" -o "$workdir/incremental_lambda/main" 2>&1)
+    echo "$out" | grep -q 'Compiling [0-9]* of [0-9]* units' || echo "not split: $(echo "$out" | tail -5)"
+    "$workdir/incremental_lambda/main" 2>&1
+}
+lambda_part 1
+lambda_main 2
+out1=$(lambda_build)
+lambda_part 100
+out2=$(lambda_build)
+lambda_main 3
+out3=$(lambda_build)
+if [ "$out1" = "2 12" ] && [ "$out2" = "101 12" ] && [ "$out3" = "101 18" ]; then
+    check "--incremental: globals of an imported module that hold lambdas" 1
+else
+    echo "    outputs: '$out1' '$out2' '$out3'"
+    check "--incremental: globals of an imported module that hold lambdas" 0
+fi
 # --depfile: the files the compilation read, as a Make rule whose target is the file zc was
 # asked for. Each file once, as an absolute path: a source, what it imports and what that
 # imports, a C header in quotes, an embedded file (the space of its name escaped). A file
